@@ -1,4 +1,4 @@
-# ONP - Personal Open Notebook
+# My Notebook
 
 AI Personal Knowledge Cockpit
 
@@ -8,14 +8,14 @@ Công cụ, kiến trúc, roadmap, kiểm định bảo mật dữ liệu và k�
 
 | Hạng mục | Nội dung |
 |---|---|
-| Dự án | ONP / Personal Open Notebook |
-| Mục tiêu | Build lại Open Notebook thành một workspace AI cá nhân chạy local, tối ưu cho bảo mật dữ liệu riêng |
+| Dự án | my-notebook / My Notebook |
+| Mục tiêu | Build lại My Notebook thành một workspace AI cá nhân chạy local, tối ưu cho bảo mật dữ liệu riêng |
 | Nguyên tắc cốt lõi | AI được phép hỗ trợ đọc, hỏi, tổng hợp và viết; hệ thống phải khóa dữ liệu gốc, kiểm soát context và chặn mọi luồng rò rỉ dữ liệu |
 | Phiên bản tài liệu | 08/06/2026 - dùng cho chuẩn bị MVP local-first và phát triển dài hạn |
 
 | Tuyên bố giải pháp |
 |---|
-| Personal Open Notebook là một AI agent hội thoại biến tài liệu cá nhân, ghi chú, nguồn web, transcript, repo docs và ý tưởng thô thành một kho tri thức có thể tìm kiếm, hỏi đáp, trích xuất insight và xuất bản. Hệ thống không giao quyền kiểm soát dữ liệu riêng cho mô hình AI. Dữ liệu gốc luôn là source of truth; context luôn được kiểm soát trước khi gửi vào model; mọi output phải có trace về nguồn, provider, session và privacy mode. |
+| My Notebook là một AI agent hội thoại biến tài liệu cá nhân, ghi chú, nguồn web, transcript, repo docs và ý tưởng thô thành một kho tri thức có thể tìm kiếm, hỏi đáp, trích xuất insight và xuất bản. Hệ thống không giao quyền kiểm soát dữ liệu riêng cho mô hình AI. Dữ liệu gốc luôn là source of truth; context luôn được kiểm soát trước khi gửi vào model; mọi output phải có trace về nguồn, provider, session và privacy mode. |
 
 ## Quy ước thuật ngữ
 
@@ -46,7 +46,7 @@ Phụ lục B. Nguồn tham khảo trong repo
 
 ## 1. Tóm tắt điều hành và chiến lược xây bản local-first
 
-Personal Open Notebook giải quyết bài toán một người dùng cá nhân muốn dùng AI để làm việc với dữ liệu riêng: tài liệu, note, transcript, bookmark, source code, research, draft, meeting notes và ý tưởng sản phẩm. Điểm khác biệt không nằm ở việc "chat với file" đơn thuần. Điểm khác biệt là tạo một quy trình làm việc hằng ngày, nơi dữ liệu được ingest, phân loại, tìm kiếm, hỏi đáp, trích xuất, viết lại và export mà vẫn giữ quyền kiểm soát dữ liệu trong môi trường local.
+My Notebook giải quyết bài toán một người dùng cá nhân muốn dùng AI để làm việc với dữ liệu riêng: tài liệu, note, transcript, bookmark, source code, research, draft, meeting notes và ý tưởng sản phẩm. Điểm khác biệt không nằm ở việc "chat với file" đơn thuần. Điểm khác biệt là tạo một quy trình làm việc hằng ngày, nơi dữ liệu được ingest, phân loại, tìm kiếm, hỏi đáp, trích xuất, viết lại và export mà vẫn giữ quyền kiểm soát dữ liệu trong môi trường local.
 
 | Luận điểm sản phẩm |
 |---|
@@ -80,8 +80,8 @@ Personal Open Notebook giải quyết bài toán một người dùng cá nhân 
 |---|---|---|
 | Chạy local được | Docker Compose gồm frontend/backend, SurrealDB, local data volumes và optional Ollama. | P0 |
 | Dữ liệu không rời máy theo mặc định | Local provider là default; external provider bị gắn nhãn và cần opt-in rõ ràng. | P0 |
-| Credential không lộ | `OPEN_NOTEBOOK_ENCRYPTION_KEY` bắt buộc; không commit `.env`; secret scan trước commit. | P0 |
-| Có password khi mở ra LAN | `OPEN_NOTEBOOK_PASSWORD` bật khi app không chỉ chạy trên localhost. | P0 |
+| Credential không lộ | `MY_NOTEBOOK_ENCRYPTION_KEY` bắt buộc; không commit `.env`; secret scan trước commit. | P0 |
+| Có password khi mở ra LAN | `MY_NOTEBOOK_PASSWORD` bật khi app không chỉ chạy trên localhost. | P0 |
 | Không expose database/model ra internet | SurrealDB và Ollama chỉ nằm trong Docker/private network hoặc localhost. | P0 |
 | Input đa dạng | Tận dụng source ingestion hiện có: PDF, text, URL, audio/video nếu pipeline hỗ trợ. | P0 |
 | Search và hỏi đáp có nguồn | Kết quả answer/search phải link về source, chunk, note hoặc insight. | P0 |
@@ -96,7 +96,7 @@ Gate 0 là bước xác minh trước khi code thêm tính năng. Nếu Gate 0 k
 | Gate 0 cần kiểm tra | Kết quả mong đợi | Fallback kiến trúc |
 |---|---|---|
 | Docker Compose hiện tại | App chạy được trên localhost với SurrealDB local volume. | Chạy từng service riêng để cô lập lỗi. |
-| Encryption key | API key credential có thể lưu/đọc sau khi đặt `OPEN_NOTEBOOK_ENCRYPTION_KEY`. | Không dùng credential UI cho đến khi key ổn định. |
+| Encryption key | API key credential có thể lưu/đọc sau khi đặt `MY_NOTEBOOK_ENCRYPTION_KEY`. | Không dùng credential UI cho đến khi key ổn định. |
 | Ollama/LM Studio | Backend gọi được local provider và discover/register model. | Dùng OpenAI-compatible local endpoint nếu Ollama lỗi. |
 | Embedding local | Ingest source và tạo embedding bằng model local. | Tạm chạy text search trước, vector search bật sau. |
 | Search/Ask hiện có | Notebook có source, search được, chat/ask trả lời được. | Dùng transformations trước khi tối ưu RAG. |
@@ -301,7 +301,7 @@ Mọi credential phải đi qua encryption key hoặc secret manager local. Khô
 
 | Công cụ | Vai trò | Lý do chọn | Điểm cần kiểm soát |
 |---|---|---|---|
-| Open Notebook backend hiện có | BẮT BUỘC / P0 | Đã có FastAPI, notebooks, sources, notes, search, transformations, models, credentials. | Không phá API contract khi mở rộng. |
+| My Notebook backend hiện có | BẮT BUỘC / P0 | Đã có FastAPI, notebooks, sources, notes, search, transformations, models, credentials. | Không phá API contract khi mở rộng. |
 | Next.js frontend hiện có | BẮT BUỘC / P0 | Đã có App Router, React, TypeScript, TanStack Query, Zustand, shadcn/ui. | Rebuild UX theo cockpit nhưng giữ client API patterns. |
 | SurrealDB | Metadata + graph + vector | Đúng kiến trúc hiện tại, có migrations sẵn. | Backup/restore, migration safety, không expose public. |
 | Docker Compose | Local deployment | Dễ chạy, dễ backup volumes, phù hợp local-first. | Port binding, secret env, volume paths. |
@@ -534,7 +534,7 @@ Repo hiện đã có nhiều API surface: notebooks, sources, notes, search, cha
 ### 8.4. Cấu trúc repository đề xuất
 
 ```text
-open-notebook/
+my-notebook/
   api/
     routers/
       inbox.py                  # workflow inbox/triage mới
@@ -544,7 +544,7 @@ open-notebook/
       exports.py                # markdown/json/obsidian export
     *_service.py                # giữ style service hiện tại
 
-  open_notebook/
+  my_notebook/
     domain/
       context_pack.py           # domain object mới
       privacy_report.py         # domain object mới
@@ -742,8 +742,8 @@ Nếu chỉ một người làm, mỗi ngày nên có một block riêng cho sec
 ### 12.2. Checklist trước khi dùng hằng ngày
 
 - [ ] `.env` local tồn tại và không nằm trong git.
-- [ ] `OPEN_NOTEBOOK_ENCRYPTION_KEY` đã đặt và backup riêng.
-- [ ] `OPEN_NOTEBOOK_PASSWORD` bật nếu truy cập ngoài localhost.
+- [ ] `MY_NOTEBOOK_ENCRYPTION_KEY` đã đặt và backup riêng.
+- [ ] `MY_NOTEBOOK_PASSWORD` bật nếu truy cập ngoài localhost.
 - [ ] `CORS_ORIGINS` không để wildcard khi deploy trong LAN/public.
 - [ ] SurrealDB không expose internet.
 - [ ] Ollama/LM Studio không expose internet.
@@ -840,7 +840,7 @@ Nếu đang maintain dự án, đọc maintainer guide: issue triage, PR review,
 
 ### 14.3. Kiến trúc hệ thống
 
-Open Notebook đi theo kiến trúc ba lớp rõ ràng:
+My Notebook đi theo kiến trúc ba lớp rõ ràng:
 
 ```text
 Browser
@@ -865,11 +865,11 @@ Các workflow LangGraph chính:
 
 | Workflow | File | Trách nhiệm |
 |---|---|---|
-| Source Processing | `open_notebook/graphs/source.py` | Process source, extract content, chunk, embed, lưu metadata. |
-| Chat | `open_notebook/graphs/chat.py` | Chat với context đã chọn. |
-| Ask | `open_notebook/graphs/ask.py` | RAG-style retrieval và tổng hợp answer. |
-| Transformation | `open_notebook/graphs/transformation.py` | Chạy prompt transformation để tạo insight. |
-| Prompt | `open_notebook/graphs/prompt.py` | Xử lý prompt template và model invocation. |
+| Source Processing | `my_notebook/graphs/source.py` | Process source, extract content, chunk, embed, lưu metadata. |
+| Chat | `my_notebook/graphs/chat.py` | Chat với context đã chọn. |
+| Ask | `my_notebook/graphs/ask.py` | RAG-style retrieval và tổng hợp answer. |
+| Transformation | `my_notebook/graphs/transformation.py` | Chạy prompt transformation để tạo insight. |
+| Prompt | `my_notebook/graphs/prompt.py` | Xử lý prompt template và model invocation. |
 
 Các design patterns hiện có cần giữ:
 
@@ -937,7 +937,7 @@ Multipart upload dùng cho file sources:
 
 ```bash
 curl -X POST "http://localhost:5055/api/sources/upload" \
-  -H "Authorization: Bearer $OPEN_NOTEBOOK_PASSWORD" \
+  -H "Authorization: Bearer $MY_NOTEBOOK_PASSWORD" \
   -F "file=@document.pdf"
 ```
 
@@ -1092,9 +1092,9 @@ PR review expectations:
 
 ### 14.7. Design principles
 
-Tầm nhìn dự án: Open Notebook là privacy-focused AI research assistant, giúp người dùng kiểm soát dữ liệu, provider và workflow tri thức.
+Tầm nhìn dự án: My Notebook là privacy-focused AI research assistant, giúp người dùng kiểm soát dữ liệu, provider và workflow tri thức.
 
-Open Notebook là:
+My Notebook là:
 
 - Self-hosted capable.
 - Privacy-first.
@@ -1103,7 +1103,7 @@ Open Notebook là:
 - Extensible.
 - Tập trung vào research, notes, sources, chat, transformations và podcasts.
 
-Open Notebook không phải:
+My Notebook không phải:
 
 - SaaS bắt buộc.
 - Closed ecosystem.
@@ -1155,8 +1155,8 @@ Clone và setup:
 
 ```bash
 git clone <your-fork-url>
-cd open-notebook
-git remote add upstream https://github.com/lfnovo/open-notebook.git
+cd my-notebook-ultimates
+git remote add origin https://github.com/NotJimmy97/my-notebook-ultimates.git
 ```
 
 Install Python dependencies:
@@ -1179,11 +1179,11 @@ cp .env.example .env
 SURREAL_URL=ws://localhost:8000/rpc
 SURREAL_USER=root
 SURREAL_PASSWORD=root
-SURREAL_NAMESPACE=open_notebook
-SURREAL_DATABASE=open_notebook
+SURREAL_NAMESPACE=my_notebook
+SURREAL_DATABASE=my_notebook
 
-OPEN_NOTEBOOK_ENCRYPTION_KEY=change-this-to-a-secret
-OPEN_NOTEBOOK_PASSWORD=change-this-if-needed
+MY_NOTEBOOK_ENCRYPTION_KEY=change-this-to-a-secret
+MY_NOTEBOOK_PASSWORD=change-this-if-needed
 ```
 
 Start SurrealDB bằng Docker:
@@ -1226,7 +1226,7 @@ Code quality commands:
 uv run ruff check . --fix
 uv run mypy .
 uv run pytest
-uv run pytest --cov=open_notebook
+uv run pytest --cov=my_notebook
 ```
 
 Troubleshooting:
@@ -1303,7 +1303,7 @@ Luồng nhanh:
 
 ```bash
 git clone <your-fork-url>
-cd open-notebook
+cd my-notebook-ultimates
 uv sync --extra dev
 ```
 
@@ -1418,7 +1418,7 @@ Authentication và CORS:
 
 Secrets management:
 
-- `OPEN_NOTEBOOK_ENCRYPTION_KEY` bắt buộc cho credential storage.
+- `MY_NOTEBOOK_ENCRYPTION_KEY` bắt buộc cho credential storage.
 - Không commit `.env`.
 - Không log API keys/password/token.
 - Nếu secret bị lộ, rotate ngay.
@@ -1497,7 +1497,7 @@ uv run pytest tests/test_sources_api.py
 uv run pytest tests/test_sources_api.py::test_create_source
 
 # Coverage
-uv run pytest --cov=open_notebook
+uv run pytest --cov=my_notebook
 
 # Verbose
 uv run pytest -v
@@ -1574,15 +1574,15 @@ Coverage goals:
 ### A.1. `.env` local tối thiểu
 
 ```bash
-OPEN_NOTEBOOK_ENCRYPTION_KEY=change-this-to-a-long-random-secret
-OPEN_NOTEBOOK_PASSWORD=change-this-if-accessible-beyond-localhost
+MY_NOTEBOOK_ENCRYPTION_KEY=change-this-to-a-long-random-secret
+MY_NOTEBOOK_PASSWORD=change-this-if-accessible-beyond-localhost
 CORS_ORIGINS=http://localhost:8502
 
 SURREAL_URL=ws://surrealdb:8000/rpc
 SURREAL_USER=root
 SURREAL_PASSWORD=root
-SURREAL_NAMESPACE=open_notebook
-SURREAL_DATABASE=open_notebook
+SURREAL_NAMESPACE=my_notebook
+SURREAL_DATABASE=my_notebook
 
 DEFAULT_PROVIDER_MODE=local
 ALLOW_EXTERNAL_PROVIDERS=false
@@ -1598,7 +1598,7 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
 
-  open_notebook:
+  my_notebook:
     ports:
       - "127.0.0.1:8502:8502"
       - "127.0.0.1:5055:5055"
@@ -1721,4 +1721,4 @@ Phản hồi:
 
 Ghi chú về tính chính xác và thay đổi theo thời gian:
 
-Model local, provider support, API shape và frontend routes có thể thay đổi theo phiên bản Open Notebook. Trước khi bắt đầu code, chạy lại Gate 0 trên branch hiện tại, ghi lại commit SHA, model IDs, local hardware, Docker version và kết quả test thực tế.
+Model local, provider support, API shape và frontend routes có thể thay đổi theo phiên bản My Notebook. Trước khi bắt đầu code, chạy lại Gate 0 trên branch hiện tại, ghi lại commit SHA, model IDs, local hardware, Docker version và kết quả test thực tế.

@@ -1,1 +1,1 @@
-"""FastAPI application package for Personal Open Notebook."""
+"""FastAPI application package for My Notebook."""

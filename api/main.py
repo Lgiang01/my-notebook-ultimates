@@ -3,7 +3,7 @@ from fastapi import FastAPI
 from api.routers import context_packs, exports, inbox, privacy, recipes
 
 
-app = FastAPI(title="Personal Open Notebook API")
+app = FastAPI(title="My Notebook API")
 
 app.include_router(inbox.router, prefix="/api/inbox", tags=["inbox"])
 app.include_router(context_packs.router, prefix="/api/context-packs", tags=["context-packs"])
