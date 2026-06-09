@@ -39,3 +39,9 @@ pnpm-debug.log*
 .DS_Store
 .idea/
 .vscode/
+
+# Tool indexes and local config
+.codegraph/
+.code-review-graph/
+.claude/
+CLAUDE.md
