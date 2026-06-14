@@ -1,133 +1,183 @@
-# Đường truyền Dữ liệu (Data Pipeline)
+# Đường truyền dữ liệu
 
-Tài liệu này mô tả chi tiết quy trình thu nhận, xử lý, lưu trữ, truy vấn và xuất bản dữ liệu của **My Notebook**. Tài liệu được cấu trúc chuyên nghiệp phục vụ báo cáo luận văn tốt nghiệp.
+Tài liệu này mô tả đường truyền dữ liệu của **My Notebook** từ lúc người dùng nạp nội dung đến khi nội dung đó có thể được tìm kiếm, hỏi đáp, đưa vào recipe hoặc export. Nội dung phân biệt rõ giữa **hiện trạng triển khai** và **thiết kế cần bổ sung** cho các nguồn đa phương tiện.
 
----
-
-## 1. Tổng quan Luồng Dữ liệu (Data Flow Overview)
-
-Quy trình xử lý dữ liệu đi qua các giai đoạn tuần tự từ khi nạp dữ liệu thô cho tới khi lưu trữ và sẵn sàng truy xuất cho các tác vụ AI:
+## 1. Luồng tổng quan
 
 ```mermaid
 flowchart TD
-    A[Web Clipper / File / Text Input] -->|1. Ingest via API| B(Inbox Service)
-    B -->|2. Triage & Check Hash| C{Đã tồn tại?}
-    C -->|Yes - Skip/Reuse| D[Source Record]
-    C -->|No| E[Create Source: unprocessed]
-    E -->|3. Trigger LangGraph| F[source_graph: content_process]
-    F -->|4. Text Extraction| G[content-core Library]
-    G -->|Extract PDF/TXT/YouTube Transcript| H[Save Source: full_text]
-    H -->|5. Queue Embed Job| I[surreal_commands: embed_source]
-    I -->|6. Local Embedding| J[Ollama: nomic-embed-text]
-    J -->|7. Vector Storage| K[(SurrealDB: source_chunk)]
-    
-    K -->|8. Hybrid Search Query| L[fn::vector_search & fn::text_search]
-    L -->|9. Context Retrieval| M[Ask & Chat Graphs]
-    
-    M -->|10. Safe Export| N[Export Service]
-    N -->|Scan Secrets & Strip Trace| O[Zip / Markdown Export File]
+    A[File / Text / URL / Web Clipper] --> B[API hoặc Inbox Service]
+    B --> C[Source / Inbox item]
+    C --> D[source_graph]
+    D --> E[content-core extraction]
+    E --> F[Lưu source.full_text]
+    F --> G[Embedding job]
+    G --> H[Ollama embedding model]
+    H --> I[(SurrealDB: source_embedding)]
+    I --> J[fn::vector_search]
+    F --> K[fn::text_search / BM25 indexes]
+    J --> L[Ask, Chat, Recipe context]
+    K --> L
+    L --> M[LLM local]
+    M --> N[Answer / Note / Digest / Export]
 ```
 
----
+## 2. Hiện trạng ingestion
 
-## 2. Các Giai đoạn trong Đường truyền Dữ liệu
+### 2.1. Nạp dữ liệu
 
-### Giai đoạn 1: Nạp Inbox qua Clipper (Web Clipper Ingestion)
-* **Trạng thái:** *Đã triển khai*.
-* **Mô tả chi tiết:**
-  * Endpoint `/api/clipper/ingest` tiếp nhận dữ liệu trang web được thu nhỏ (clipped) bao gồm URL, tiêu đề, nội dung văn bản thô (text) hoặc HTML từ trình duyệt người dùng qua bookmarklet/extension.
-  * **Cơ chế bảo mật Token (Clipper Token Auth):**
-    Nhằm tránh việc lộ mật khẩu chính của người dùng khi cài đặt tiện ích mở rộng ở trình duyệt, hệ thống sử dụng một Token riêng biệt gọi là `clipper_token` (được lưu tại thiết lập ứng dụng). Lớp Middleware `PasswordAuthMiddleware` kiểm tra:
-    ```python
-    if request.url.path == "/api/clipper/ingest":
-        if not (compare_digest(credentials, self.settings.password) or compare_digest(credentials, self.settings.clipper_token)):
-            return JSONResponse(status_code=401, content={"detail": "Invalid password or clipper token"})
-    ```
-    Bookmarklet chỉ cần gửi kèm `clipper_token` dưới dạng Bearer Token là có thể ghi dữ liệu vào Inbox một cách an toàn.
+Dữ liệu có thể đi vào hệ thống qua:
 
-### Giai đoạn 2: Trích xuất Văn bản & Phân loại (Text Ingestion & Ingest Triage)
-* **Trạng thái:** *Đã triển khai*.
-* **Mô tả chi tiết:**
-  * Khi nhận dữ liệu (tệp tin, URL hoặc văn bản trực tiếp), `create_inbox_item` tính toán mã băm SHA-256 (`original_hash`) dựa trên nội dung nguồn đầu vào để tránh trùng lặp dữ liệu cục bộ.
-  * Bản ghi `source` được tạo trong SurrealDB với trạng thái ban đầu là `unprocessed`.
-  * **Trích xuất văn bản thô qua `source_graph`:**
-    FastAPI kích hoạt đồ thị LangGraph `source_graph` để xử lý nguồn dữ liệu. Node `content_process` gọi thư viện **`content-core`** thực thi bóc tách:
-    * Đối với tệp PDF/TXT: Trích xuất nội dung văn bản gốc.
-    * Đối với liên kết URL thường: Quét và chuyển đổi mã nguồn HTML thành Markdown sạch.
-    * Đối với YouTube URL: Tự động tải xuống transcript/subtitles. Nếu không có transcript, hệ thống sẽ gọi mô hình Speech-to-Text cục bộ (như Whisper qua Ollama) để chuyển dịch âm thanh thành văn bản nếu được cấu hình.
-  * Sau khi trích xuất thành công, nội dung văn bản thô được lưu vào trường `full_text` của `source`, trạng thái cập nhật thành `processed`. Người dùng có thể thực hiện Triage (`triage_inbox_item`) để liên kết nguồn dữ liệu này vào một hoặc nhiều Notebook cụ thể.
+- giao diện frontend;
+- Web Clipper/bookmarklet;
+- API inbox/notebook;
+- các workflow studio như digest, recipe hoặc podcast.
 
-### Giai đoạn 3: Phân đoạn & Nhúng Vector cục bộ (Chunking & Vector Ingest)
-* **Trạng thái:** *Đã triển khai*.
-* **Mô tả chi tiết:**
-  * Sau khi `full_text` được lưu, hệ thống kích hoạt phương thức `source.vectorize()`.
-  * Thay vì thực thi đồng bộ gây nghẽn API, hệ thống đưa tác vụ nhúng vector vào hàng đợi công việc bất đồng bộ của thư viện **`surreal_commands`**:
-    ```python
-    command_id = submit_command("my_notebook", "embed_source", {"source_id": str(self.id)})
-    ```
-  * Một worker chạy nền sẽ tiêu thụ hàng đợi này và thực hiện:
-    1. **Chunking (Phân đoạn văn bản):** Cắt nhỏ văn bản thành các đoạn (chunks) có độ dài cố định kèm theo khoảng đè (overlap) phù hợp để giữ tính ngữ cảnh của thông tin.
-    2. **Local Embedding (Nhúng vector cục bộ):** Gọi mô hình Embedding cục bộ qua Ollama (ví dụ: `nomic-embed-text` hoặc `mxbai-embed-large`) để sinh vector có kích thước 768 hoặc 1024 chiều.
-    3. **Vector Ingest (Lưu trữ):** Lưu các vector embedding cùng văn bản tương ứng vào bảng `source_chunk` trong SurrealDB, liên kết ngược lại `source_id` qua mối quan hệ đồ thị.
+Ở tầng backend, dữ liệu được biểu diễn chủ yếu bằng `Source` và `Note`. Với tài liệu nguồn, hệ thống lưu thông tin như tiêu đề, URL/file path nếu có, nội dung trích xuất và trạng thái xử lý.
 
-### Giai đoạn 4: Tìm kiếm Lai ngữ nghĩa (Semantic Hybrid Search)
-* **Trạng thái:** *Đã triển khai*.
-* **Mô tả chi tiết:**
-  * Khi người dùng đặt câu hỏi (Ask) hoặc chat với tài liệu, hệ thống sử dụng cơ chế tìm kiếm lai (Hybrid Search) kết hợp giữa tìm kiếm ngữ nghĩa (Semantic Vector Search) và tìm kiếm toàn văn bản (Full-text Keyword Search) được định nghĩa trực tiếp trong cơ sở dữ liệu SurrealDB qua các hàm tùy chỉnh SurrealQL:
-  * **Hàm `fn::vector_search` (Semantic Search):**
-    Tạo vector cho từ khóa tìm kiếm của người dùng qua `generate_embedding(keyword)`. Sau đó thực thi truy vấn vector sử dụng khoảng cách cosine (Cosine Distance) của SurrealDB nhằm tìm ra các đoạn văn bản có độ tương đồng ngữ nghĩa cao nhất dựa trên chỉ số vector:
-    ```sql
-    DEFINE FUNCTION fn::vector_search($query: array<float>, $match_count: int, $sources: bool, $show_notes: bool, $min_similarity: float) {
-        # Truy vấn các chunks có khoảng cách cosine nhỏ hơn ngưỡng min_similarity
-    };
-    ```
-  * **Hàm `fn::text_search` (Full-text Search):**
-    Thực hiện truy vấn từ khóa trực tiếp trên các trường văn bản đã được đánh chỉ mục tìm kiếm văn bản của SurrealDB (`DEFINE INDEX` với bộ phân tích từ vựng):
-    ```sql
-    DEFINE FUNCTION fn::text_search($query_text: string, $match_count: int, $sources: bool, $show_notes: bool) {
-        # Truy vấn sử dụng toán tử MATCHES của SurrealDB
-    };
-    ```
-  * Kết quả từ hai hàm tìm kiếm này được tổng hợp để cung cấp ngữ cảnh đầy đủ, đa chiều nhất cho các mô hình LLM sinh câu trả lời.
+### 2.2. Trích xuất nội dung
 
-### Giai đoạn 5: Xuất bản An toàn (Safe Export)
-* **Trạng thái:** *Đã triển khai*.
-* **Mô tả chi tiết:**
-  * Dịch vụ `export_service.py` cho phép xuất bản dữ liệu của một Notebook hoặc Context Pack dưới dạng Markdown, JSON, hoặc ZIP.
-  * **Ghi tệp bất đồng bộ (Async Thread Pool):**
-    Việc nén tệp zip và ghi dữ liệu ra đĩa cứng được xử lý bất đồng bộ thông qua thread pool của **AnyIO** để tránh chặn (blocking) event loop của FastAPI:
-    ```python
-    file_path = await anyio.to_thread.run_sync(_write_export_files, ...)
-    ```
-  * **Chốt chặn ngăn rò rỉ thông tin nhạy cảm (Secret Scan):**
-    Trước khi ghi tệp, dữ liệu được gửi qua hàm `scan_text_for_privacy`. Nếu phát hiện API Keys hay mật khẩu, hệ thống sẽ tự động che mờ chúng bằng placeholder `[REDACTED_...]` để đảm bảo tệp xuất bản hoàn toàn an toàn.
-  * **Chặn rò rỉ siêu dữ liệu (Metadata Leak Prevention):**
-    Nếu cờ `include_ai_trace` được cấu hình là `False`, dịch vụ xuất bản sẽ chủ động loại bỏ toàn bộ các siêu dữ liệu AI nhạy cảm như loại mô hình sử dụng (`created_by_model`), liên kết lịch sử công thức (`linked_recipe_run_id`), và chế độ bảo mật (`privacy_mode`) ra khỏi tài liệu trước khi xuất bản.
+Workflow `source_graph` gọi thư viện `content-core` để trích xuất văn bản. Kết quả được lưu vào `source.full_text`. Với nguồn URL/YouTube hoặc định dạng đặc biệt, khả năng trích xuất phụ thuộc vào adapter của `content-core` và cấu hình môi trường hiện tại.
 
-### Giai đoạn 6: Daily Digest & Tóm tắt Hoạt động Cục bộ (Daily Digest & Activity Summary)
-* **Trạng thái:** *Đã triển khai hoàn thiện*.
-* **Mô tả chi tiết:**
-  * **Thu thập dữ liệu 24 giờ:** Hệ thống tự động truy vấn các tài liệu nguồn (`source`) và ghi chú (`note`) được tạo mới hoặc cập nhật trong vòng 24 giờ qua. Nếu hệ thống trống hoặc không có cập nhật mới, hệ thống sẽ tự động lấy 5 phần tử gần nhất để làm ấm (cold start).
-  * **Kiểm duyệt bảo mật (Privacy Gate):** Toàn bộ dữ liệu tổng hợp trước khi chuyển qua prompt của mô hình ngôn ngữ lớn (LLM) bắt buộc phải đi qua chốt chặn `check_privacy_gate`. Nếu phát hiện API Keys hoặc thông tin credentials nhạy cảm, request sẽ bị chặn ngay lập tức và ném lỗi `SecurityError` lên API router để trả về HTTP 403 Forbidden.
-  * **Tạo tóm tắt qua Local LLM:** Văn bản sau khi làm sạch được định dạng qua prompt template hệ thống (`prompts/digest/system.txt` và `human.txt`) và gửi tới mô hình Local Chat LLM được cấu hình mặc định (qua Ollama). Kết quả đầu ra được lưu thành một ghi chú (`note`) mới với loại `insight` và chế độ bảo mật `local`.
-  * **Trích xuất Trace/Citation:** Bản tin tóm tắt lưu vết nguồn gốc thông qua liên kết danh sách các source ID gốc (`linked_source_ids`) và ghi log lượng token sử dụng vào bảng `digest_log`.
-  * **Tóm tắt Hoạt động (Activity Summary):** Cung cấp API `/api/digest/summary` trả về thống kê số lượng tài liệu, ghi chú thật cùng danh sách các hoạt động vừa diễn ra trong ngày giúp frontend cập nhật dashboard trực quan mà không phụ thuộc vào mock data.
+Điểm cần ghi nhận trong luận văn: codebase đã có đường chạy ingestion và extraction, nhưng chưa nên mô tả là đã hỗ trợ hoàn chỉnh mọi loại PDF, sách scan, video, audio hoặc YouTube offline. Các nguồn đa phương tiện cần được đánh giá riêng bằng dữ liệu thật.
 
-### Giai đoạn 7: Đóng gói Context Pack & Thực thi Recipe AI (Context Pack & Recipe Ingestion)
-* **Trạng thái:** *Đã triển khai hoàn thiện*.
-* **Mô tả chi tiết:**
-  * **Lựa chọn Chứng cứ (Evidence Selection):** Trên giao diện Notebook (`Workspace3Cols`), người dùng tick chọn nhiều tài liệu nguồn (`source`) và ghi chú (`note`) để làm bằng chứng đầu vào cho AI.
-  * **Đóng gói Context Pack:** Hệ thống tạo một bản ghi `context_pack` trong SurrealDB lưu trữ danh sách các ID nguồn/ghi chú được chọn (`selected_sources`, `selected_notes`) và cấu hình bảo mật được phép (`provider_allowed_modes`). Đồng thời, backend tự động tính toán tổng số lượng tokens ước tính (`calculate_context_pack_tokens`) từ dữ liệu văn bản thô để tối ưu hiệu năng.
-  * **Chốt chặn Bảo mật (Privacy Gate Scan):** Trước khi chạy Recipe AI, hệ thống gộp toàn bộ văn bản của các sources/notes được chọn và gửi qua chốt chặn `check_privacy_gate` để quét thông tin nhạy cảm (API Keys, Credentials). Nếu phát hiện thông tin nhạy cảm, request sẽ bị từ chối (`REJECT_REVIEW_REQUIRED`) và ném lỗi `SecurityError` để bảo vệ an toàn dữ liệu.
-  * **Thực thi Graph & Polling:** Kích hoạt đồ thị AI `personal_agent_graph` để xử lý ngữ cảnh của Context Pack dựa trên Recipe được chọn (Tóm tắt, Trích xuất Q&A, Action Items). Trạng thái thực thi (`RecipeRun`) được lưu trữ trong SurrealDB và frontend thực hiện polling cập nhật tiến độ real-time.
-  * **Chèn Note Insight & Liên kết Trace:** Khi Recipe hoàn thành, Note kết quả sinh ra (loại `insight`) được tự động liên kết với Notebook hiện tại qua quan hệ `artifact`, đồng thời lưu trữ siêu dữ liệu vết (`linked_source_ids`, `linked_recipe_run_id`) phục vụ kiểm soát bảo mật và minh bạch nguồn tin (citation).
+## 3. Chunking và embedding
 
-### Giai đoạn 8: Trò chuyện & Hỏi đáp Sổ tay Chứng cứ với AI Copilot (Interactive RAG & Citations)
-* **Trạng thái:** *Đã triển khai hoàn thiện*.
-* **Mô tả chi tiết:**
-  * **Trò chuyện ngữ cảnh (Interactive RAG):** Cung cấp API `POST /api/notebooks/{notebook_id}/chat` và `POST /api/notebooks/{notebook_id}/ask` cho phép người dùng trò chuyện tương tác với AI dựa trên các tài liệu nguồn và ghi chú được tick chọn làm ngữ cảnh.
-  * **Phân tích cú pháp Trích dẫn (Citations Parsing):** Phía backend tự động trích xuất các nguồn được LLM sử dụng từ câu trả lời thô bằng biểu thức chính quy (regex), trả về danh sách ID nguồn/ghi chú (ví dụ: `[source:xxx]`, `[note:yyy]`). Phía frontend tự động ánh xạ các ID này thành tiêu đề thân thiện của tài liệu hiển thị dưới dạng các thẻ Badge trên giao diện, và hỗ trợ sự kiện click để lazy load và mở nhanh tài liệu tương ứng.
-  * **Đồng bộ hóa CRUD Ghi chú thật:** Tất cả các thao tác CRUD ghi chú (Tạo ghi chú mới, cập nhật tiêu đề/nội dung, xóa ghi chú) được đồng bộ hóa tức thời xuống SurrealDB cục bộ qua API REST thật. Điều này loại bỏ hoàn toàn việc lưu trữ tạm thời bằng React state, đảm bảo tính bền vững của dữ liệu tri thức.
+### 3.1. Schema hiện tại
 
+SurrealDB có bảng `source_embedding` với các trường chính:
 
+- `source`: liên kết về bản ghi `source`;
+- `order`: thứ tự chunk;
+- `content`: nội dung chunk;
+- `embedding`: vector số thực.
 
+Các migration cũng định nghĩa index tìm kiếm toàn văn bản cho `source.full_text`, `source_embedding.content`, `source_insight.content`, `note.content` và các function `fn::text_search`, `fn::vector_search`.
+
+### 3.2. Hạn chế của chunking theo từ/ký tự
+
+Nếu chunking chỉ dựa vào số từ hoặc số ký tự, hệ thống dễ gặp ba lỗi:
+
+1. **Vượt giới hạn embedding model:** một đoạn nhiều ký tự đặc biệt hoặc ngôn ngữ có tokenization phức tạp có thể vượt token limit dù số từ không lớn.
+2. **Cắt sai ranh giới ngữ nghĩa:** ngắt giữa bảng, công thức, heading hoặc đoạn hội thoại làm giảm chất lượng retrieval.
+3. **Tốn tài nguyên local:** chunk quá dài làm embedding chậm và tăng nguy cơ context gửi sang LLM vượt RAM/VRAM.
+
+Vì vậy, hướng thiết kế đúng cho bản vận hành là **token-aware chunking**: đo kích thước chunk bằng tokenizer tương thích với model embedding đang dùng, không chỉ bằng word count/char count.
+
+### 3.3. Đề xuất token-aware chunking
+
+Pipeline chunking nên có các tham số:
+
+| Tham số | Ý nghĩa |
+| --- | --- |
+| `embedding_model_id` | Model embedding đang dùng, ví dụ `nomic-embed-text` qua Ollama. |
+| `max_chunk_tokens` | Số token tối đa theo tokenizer của embedding model. |
+| `chunk_overlap_tokens` | Phần token overlap giữa hai chunk để tránh mất ngữ cảnh ở ranh giới. |
+| `semantic_boundary` | Ưu tiên cắt theo heading, paragraph, sentence hoặc transcript segment. |
+| `source_position` | Vị trí trong nguồn: trang, đoạn, offset ký tự hoặc timestamp. |
+
+Ví dụ metadata mong muốn cho mỗi chunk:
+
+```json
+{
+  "source": "source:abc",
+  "order": 12,
+  "content": "Nội dung đoạn...",
+  "token_count": 384,
+  "page_number": 18,
+  "char_start": 10420,
+  "char_end": 12890,
+  "start_time_ms": null,
+  "end_time_ms": null
+}
+```
+
+Schema hiện tại chưa lưu đủ các trường vị trí này cho mọi nguồn, nên đây là hạng mục cần bổ sung nếu muốn citation quay lại đúng trang hoặc đúng timestamp.
+
+## 4. Tìm kiếm vector và toàn văn bản
+
+### 4.1. Vector search hiện tại
+
+Function `fn::vector_search` tính độ tương đồng cosine giữa embedding của câu hỏi và embedding đã lưu trong `source_embedding`, `source_insight`, `note`. Đây là nền tảng cho truy xuất ngữ nghĩa.
+
+Điểm cần kiểm chứng khi vận hành:
+
+- model embedding đã được kéo về Ollama;
+- dimension của query embedding khớp với embedding đã lưu;
+- worker embedding đã chạy sau ingestion;
+- số lượng chunk đủ nhỏ để truy vấn không gây trễ trên máy yếu;
+- fallback rõ ràng khi chưa có embedding.
+
+### 4.2. Text search hiện tại
+
+Migration định nghĩa full-text search index dùng BM25 cho tiêu đề, nội dung nguồn, chunk, insight và note. Đây là đường bổ sung quan trọng cho các truy vấn chứa thuật ngữ chính xác như tên riêng, mã lỗi, số hiệu văn bản hoặc từ viết tắt.
+
+### 4.3. Chưa nên khẳng định HNSW đã vận hành
+
+Tài liệu trước đây mô tả HNSW như một cơ chế đã triển khai. Trong code hiện tại, migration chủ yếu thể hiện function cosine search và full-text index; chưa có bằng chứng đủ rõ để khẳng định hệ thống đang dùng HNSW production cho vector ANN. Vì vậy, HNSW nên được ghi là **hướng tối ưu sau**, không phải hiện trạng.
+
+## 5. Hỗ trợ nguồn đa phương tiện
+
+### 5.1. Sách và PDF dài
+
+Với sách hoặc PDF dài, pipeline cần giữ metadata theo trang/chương để citation có giá trị thực tế. Nếu chỉ lưu `source.full_text` và chunk text, người dùng biết thông tin đến từ source nào nhưng khó quay lại đúng trang.
+
+Metadata nên bổ sung:
+
+- `page_number`;
+- `chapter_title`;
+- `section_heading`;
+- `char_start`, `char_end`;
+- `extraction_confidence` nếu tài liệu OCR/scan.
+
+### 5.2. Video và YouTube
+
+Với video/YouTube, đơn vị citation hữu ích nhất là timestamp. Pipeline nên lưu transcript theo segment:
+
+```json
+{
+  "source": "source:youtube_01",
+  "order": 8,
+  "content": "Người nói giải thích kiến trúc local-first...",
+  "start_time_ms": 125000,
+  "end_time_ms": 143500,
+  "speaker": "speaker_1",
+  "media_url": "https://youtube.com/..."
+}
+```
+
+Khi hỏi đáp, citation có thể hiển thị dạng `[source:youtube_01 @ 02:05-02:23]`, cho phép frontend mở đúng đoạn video hoặc transcript.
+
+### 5.3. Audio và podcast
+
+Với audio nội bộ, pipeline cần Speech-to-Text offline nếu muốn giữ đúng triết lý local-first. Khi STT tạo transcript, chunking không nên cắt ngang câu nói nếu segment gốc đã có timestamp. Cách tốt hơn là gom nhiều transcript segment thành chunk theo token budget, nhưng vẫn giữ danh sách timestamp con để map citation ngược.
+
+Ví dụ:
+
+```json
+{
+  "chunk_id": "source_embedding:xyz",
+  "segment_refs": [
+    {"start_time_ms": 10000, "end_time_ms": 18000},
+    {"start_time_ms": 18000, "end_time_ms": 26000}
+  ]
+}
+```
+
+Cách này giải quyết câu hỏi “chunk dài thì timestamp trỏ về đâu”: citation có thể trỏ về khoảng thời gian bao phủ toàn chunk, hoặc chính xác hơn là segment con có nội dung liên quan nhất.
+
+## 6. Đánh giá chất lượng pipeline
+
+Trước khi công bố sản phẩm, cần đo pipeline bằng dữ liệu thật:
+
+| Nhóm chỉ số | Ví dụ đo |
+| --- | --- |
+| Ingestion | giây/trang PDF, giây/phút audio, tỷ lệ nguồn trích xuất thành công. |
+| Chunking | token trung bình/chunk, số chunk/source, tỷ lệ chunk vượt giới hạn. |
+| Embedding | ms/chunk, chunks/phút, lỗi dimension mismatch. |
+| Retrieval | vector search latency, text search latency, Hit Rate@K, MRR. |
+| Citation | tỷ lệ citation trỏ đúng source/trang/timestamp. |
+
+## 7. Kết luận
+
+Đường truyền dữ liệu hiện tại đã có nền tảng để nạp, lưu, embedding và truy xuất tài liệu cá nhân. Phần cần viết lại trong luận văn là không mô tả pipeline như đã hoàn thiện toàn bộ multimodal, mà trình bày đúng hiện trạng: văn bản và nguồn web là đường chính; video/audio/sách dài cần bổ sung timestamp/page metadata, token-aware chunking và benchmark trước khi công bố là tính năng ổn định.

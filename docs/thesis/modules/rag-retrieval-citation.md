@@ -1,194 +1,223 @@
-# Phân hệ RAG, Truy xuất Ngữ cảnh và Trích dẫn (RAG Retrieval & Citation Module)
+# Phân hệ RAG, truy xuất ngữ cảnh và trích dẫn
 
-Tài liệu này đặc tả phân hệ **RAG (Retrieval-Augmented Generation)** của dự án **My Notebook**. Phân hệ này giúp trợ lý AI trả lời câu hỏi dựa trên tài liệu nguồn, ghi chú, insight và kết quả tìm kiếm vector được lưu trong SurrealDB, đồng thời giữ nguyên triết lý **local-first** và **private-by-default**.
+Tài liệu này đặc tả phân hệ **RAG (Retrieval-Augmented Generation)** của My Notebook theo hiện trạng codebase. Mục tiêu là mô tả đúng những gì đã triển khai, đồng thời chỉ ra các phần cần bổ sung để tăng độ tin cậy citation và khả năng chống ảo giác.
 
----
+## 1. Vai trò của phân hệ RAG
 
-## 1. Mục tiêu (Objective)
+RAG là lớp nối giữa kho tri thức cá nhân và mô hình AI local:
 
-- Cho phép người dùng hỏi đáp trên tri thức cá nhân mà không cần gửi dữ liệu riêng tư ra ngoài mặc định.
-- Kết hợp dữ liệu đã chọn thủ công với truy xuất tự động qua vector search.
-- Duy trì trích dẫn nguồn bằng ID thật của bản ghi (`source:*`, `note:*`, `insight:*`) để câu trả lời có thể kiểm chứng.
-- Kiểm soát kích thước ngữ cảnh bằng token budget và ưu tiên loại dữ liệu.
-- Tách prompt khỏi mã nguồn Python để dễ kiểm thử, chỉnh sửa và diễn giải trong luận văn.
+1. nhận câu hỏi của người dùng;
+2. chọn hoặc truy xuất ngữ cảnh liên quan;
+3. đưa ngữ cảnh vào prompt;
+4. yêu cầu LLM trả lời dựa trên chứng cứ;
+5. trích xuất citation để người dùng quay lại nguồn.
 
----
+Trong My Notebook, RAG phục vụ hai bề mặt chính:
 
-## 2. Các tệp tin liên quan (Related Files)
+- hỏi đáp trong notebook (`api/routers/notebooks.py`);
+- Ask Graph trong `my_notebook/graphs/ask.py`.
 
-- **API Notebook RAG:** [notebooks.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/api/routers/notebooks.py) - triển khai `POST /api/notebooks/{notebook_id}/chat` và `POST /api/notebooks/{notebook_id}/ask`.
-- **Ask Graph:** [ask.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/ask.py) - đồ thị LangGraph tách câu hỏi thành nhiều truy vấn, truy xuất vector và tổng hợp câu trả lời.
-- **Chat Graph:** [chat.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/chat.py) - hội thoại theo notebook với SQLite checkpointer.
-- **Source Chat Graph:** [source_chat.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/source_chat.py) - hỏi đáp theo một tài liệu nguồn và các insight liên quan.
-- **Context Builder:** [context_builder.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/utils/context_builder.py) - gom nguồn, ghi chú, insight, loại trùng, ưu tiên và cắt theo token budget.
-- **Domain Search:** [notebook.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/domain/notebook.py) - cung cấp `text_search()` và `vector_search()`.
-- **Vector Search Migrations:** [005_vector_search_opt.surrealql](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/database/migrations/005_vector_search_opt.surrealql), [010_vector_search_opt_2.surrealql](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/database/migrations/010_vector_search_opt_2.surrealql), [011_add_source_indexes.surrealql](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/database/migrations/011_add_source_indexes.surrealql).
-- **Prompt Templates:** `prompts/ask/entry.jinja`, `prompts/ask/query_process.jinja`, `prompts/ask/final_answer.jinja`, `prompts/chat/system.jinja`, `prompts/source_chat/system.jinja`.
-
----
-
-## 3. Dữ liệu Đầu vào (Input)
-
-- Câu hỏi của người dùng (`message` hoặc `question`).
-- ID notebook hiện hành (`notebook_id`).
-- Danh sách nguồn/ghi chú được chọn thủ công:
-  - `selected_sources` hoặc `selected_source_ids`.
-  - `selected_notes` hoặc `selected_note_ids`.
-- Nội dung đã vector hóa từ:
-  - `source.full_text`.
-  - `source_embedding.content`.
-  - `source_insight.content`.
-  - `note.content`.
-- Cấu hình mô hình mặc định từ `model_manager.get_defaults()`.
-- Tùy chọn `session_id` cho luồng chat có bộ nhớ hội thoại.
-
----
-
-## 4. Các bước Xử lý (Processing Steps)
-
-### 4.1. Luồng Ask API theo Notebook
+## 2. Luồng RAG hiện tại
 
 ```mermaid
 flowchart TD
-    A[POST /api/notebooks/:id/ask] --> B[Kiểm tra notebook tồn tại]
-    B --> C{Người dùng chọn source/note?}
-    C -->|Có| D[Nạp full_text/content theo ID được chọn]
-    C -->|Không| E[vector_search theo câu hỏi]
-    E --> F{Có kết quả vector?}
-    F -->|Có| G[Nạp bản ghi nguồn/ghi chú từ ID kết quả]
-    F -->|Không| H[Fallback sang toàn bộ source/note của notebook]
-    D --> I[Ghép context_text]
-    G --> I
-    H --> I
-    I --> J[Render system prompt có yêu cầu citation]
-    J --> K[provision_langchain_model default chat]
-    K --> L[LLM trả lời cùng ID nguồn]
-    L --> M[Trích xuất citations xuất hiện trong câu trả lời]
+    A[Câu hỏi người dùng] --> B{Có chọn source/note?}
+    B -->|Có| C[Dùng trực tiếp nội dung được chọn]
+    B -->|Không| D[Thử vector_search]
+    D --> E{Có kết quả?}
+    E -->|Có| F[Dùng kết quả retrieval]
+    E -->|Không| G[Fallback dữ liệu notebook]
+    C --> H[Render prompt]
+    F --> H
+    G --> H
+    H --> I[LLM local qua Ollama/model adapter]
+    I --> J[Answer text]
+    J --> K[Regex extraction citation tags]
+    K --> L[Frontend hiển thị answer/citation]
 ```
 
-Endpoint `ask_notebook()` ưu tiên dữ liệu được người dùng chọn. Nếu không có lựa chọn thủ công, endpoint thử `vector_search(payload.message, 10, True, True)`. Nếu vector search không trả về dữ liệu, hệ thống fallback sang toàn bộ nguồn và ghi chú của notebook để tránh trả lời rỗng khi dữ liệu chưa được embed đầy đủ.
+### 2.1. Ưu tiên ngữ cảnh được chọn thủ công
 
-### 4.2. Luồng Ask Graph dạng chiến lược
+Nếu người dùng tick chọn nguồn hoặc ghi chú, backend ưu tiên dùng các nội dung này. Đây là lựa chọn phù hợp với UX NotebookLM: người dùng thường muốn hỏi trên một tập chứng cứ cụ thể, không phải toàn bộ kho tri thức.
 
-```mermaid
-flowchart TD
-    A[question] --> B[ask/entry.jinja]
-    B --> C[LLM sinh Strategy JSON]
-    C --> D{Danh sách searches <= 5}
-    D --> E1[Send provide_answer term 1]
-    D --> E2[Send provide_answer term n]
-    E1 --> F1[vector_search]
-    E2 --> F2[vector_search]
-    F1 --> G1[ask/query_process.jinja với ids thật]
-    F2 --> G2[ask/query_process.jinja với ids thật]
-    G1 --> H[Tổng hợp answers]
-    G2 --> H
-    H --> I[ask/final_answer.jinja]
-    I --> J[final_answer có citations]
+Ưu điểm:
+
+- giảm nhiễu retrieval;
+- dễ giải thích câu trả lời;
+- tiết kiệm token;
+- citation có ý nghĩa rõ hơn.
+
+### 2.2. Vector search khi không chọn ngữ cảnh
+
+Nếu người dùng không chọn nguồn/ghi chú, backend gọi `vector_search(payload.message, 10, True, True)` để tìm các nguồn/insight/note liên quan. Function SurrealDB `fn::vector_search` tính cosine similarity trên embedding đã lưu.
+
+Điều kiện để nhánh này hoạt động tốt:
+
+- nguồn đã được embedding;
+- query embedding sinh được từ model local;
+- dimension embedding query và chunk khớp nhau;
+- bảng `source_embedding` có dữ liệu;
+- lỗi retrieval được bắt và có fallback rõ ràng.
+
+### 2.3. Fallback khi retrieval chưa sẵn sàng
+
+Trong bản hiện tại, nếu vector search lỗi hoặc không trả về kết quả, API có fallback dùng dữ liệu notebook. Đây là lựa chọn thực dụng cho sản phẩm local đang phát triển, vì người dùng vẫn nhận được phản hồi thay vì lỗi trắng. Tuy nhiên, fallback này có thể làm context lớn hơn và citation kém chính xác hơn nếu notebook có nhiều tài liệu.
+
+## 3. Tìm kiếm lai: hiện trạng và lộ trình
+
+Migration đã có cả `fn::vector_search` và `fn::text_search`. Full-text search dùng index BM25, còn vector search dùng cosine similarity trên embedding.
+
+Điểm cần phân biệt:
+
+| Cơ chế | Trạng thái |
+| --- | --- |
+| Vector search | Đã có function và code gọi trong ask/chat. |
+| Text search/BM25 | Đã có function và index ở migration. |
+| Hybrid retrieval tự động trong một pipeline thống nhất | Chưa nên mô tả là hoàn thiện. |
+| Reciprocal Rank Fusion (RRF) | Nên ghi là hướng nâng cấp, không phải hiện trạng đã triển khai đầy đủ. |
+
+### 3.1. Vì sao cần hybrid retrieval
+
+Vector search mạnh với câu hỏi ngữ nghĩa, nhưng có thể bỏ lỡ:
+
+- mã lỗi;
+- tên biến/hàm;
+- số hiệu tài liệu;
+- thuật ngữ hiếm;
+- cụm từ nguyên văn.
+
+Text search mạnh với keyword chính xác nhưng kém khi người dùng hỏi bằng cách diễn đạt khác. Hybrid retrieval kết hợp hai đường này sẽ phù hợp hơn cho tài liệu cá nhân.
+
+### 3.2. Thiết kế RRF đề xuất
+
+Khi bổ sung hybrid retrieval, có thể dùng RRF:
+
+$$\text{RRF}(d) = \sum_{m \in M} \frac{1}{k + r_m(d)}$$
+
+Trong đó `m` là từng phương pháp retrieval, `r_m(d)` là thứ hạng của tài liệu `d` trong danh sách của phương pháp đó, và `k` là hằng số làm mượt.
+
+RRF nên được triển khai ở backend hoặc SurrealQL helper, sau đó ghi metric để so sánh với vector-only.
+
+## 4. Quản lý context và token budget
+
+`ContextBuilder` giúp gom nhiều nguồn/ghi chú thành context và cắt bớt theo token budget. Cơ chế này quan trọng vì local LLM có giới hạn tài nguyên rõ hơn cloud LLM.
+
+Chính sách nên áp dụng:
+
+- ưu tiên nguồn người dùng chọn trực tiếp;
+- giới hạn số retrieval result;
+- tránh đưa toàn bộ notebook vào prompt nếu retrieval đã đủ;
+- cắt context theo token, không theo số dòng;
+- ghi rõ trong UI khi câu trả lời chỉ dùng một phần tài liệu.
+
+## 5. Trích dẫn: hiện trạng và yêu cầu hardening
+
+### 5.1. Hiện trạng
+
+Prompt yêu cầu LLM chèn citation tag như:
+
+- `[source:...]`
+- `[note:...]`
+
+Backend/frontend có logic trích xuất các tag này để hiển thị citation cho người dùng. Cách này giúp UX có nguồn dẫn, nhưng vẫn phụ thuộc vào việc model tuân thủ prompt.
+
+### 5.2. Rủi ro
+
+Local LLM có thể:
+
+- quên citation;
+- gắn citation sai đoạn;
+- bịa ID không nằm trong context;
+- đổi định dạng citation;
+- trích dẫn một source có thật nhưng không chứng minh cho câu vừa nói.
+
+Vì vậy, prompt citation không đủ để gọi là citation integrity tuyệt đối.
+
+### 5.3. Hậu kiểm citation cần bổ sung
+
+Bản vận hành nên thêm validator:
+
+1. Tạo `allowed_context_ids` từ source/note/chunk được đưa vào prompt.
+2. Parse citation tags từ câu trả lời.
+3. Loại citation không nằm trong `allowed_context_ids`.
+4. Nếu câu trả lời có claim quan trọng nhưng không có citation, gắn cảnh báo “chưa có dẫn chứng”.
+5. Trả về danh sách citation đã xác minh cho frontend, thay vì để frontend tin hoàn toàn vào output LLM.
+
+Pseudo-flow:
+
+```python
+allowed_ids = {"source:abc", "note:def"}
+answer = llm_response
+citations = extract_citation_tags(answer)
+valid = [cid for cid in citations if cid in allowed_ids]
 ```
 
-Đồ thị [ask.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/ask.py) dùng `PydanticOutputParser(Strategy)` để ép mô hình sinh chiến lược truy vấn có cấu trúc. Mỗi truy vấn con được gửi qua `Send("provide_answer", ...)`, cho phép LangGraph xử lý nhiều nhánh tìm kiếm song song. Ở từng nhánh, hệ thống lấy `ids = [r["id"] for r in results]` và truyền trực tiếp vào prompt `ask/query_process.jinja`; prompt yêu cầu mô hình chỉ trích dẫn các ID nằm trong kết quả truy xuất.
+## 6. Citation cho sách, video và YouTube
 
-### 4.3. Luồng Chat có bộ nhớ
+### 6.1. Sách/PDF
 
-`chat_notebook()` xây dựng context từ các nguồn/ghi chú được chọn rồi gọi [chat.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/chat.py). Graph này dùng `SqliteSaver` với `LANGGRAPH_CHECKPOINT_FILE`, vì vậy mỗi `session_id` có thể duy trì lịch sử hội thoại riêng thông qua `thread_id` của LangGraph.
+Với sách hoặc PDF, citation chỉ có `source:id` là chưa đủ. Người dùng cần biết trang hoặc chương. Chunk metadata nên lưu:
 
-### 4.4. Luồng Source Chat
+- `page_number`;
+- `chapter_title`;
+- `char_start`, `char_end`;
+- `chunk_index`.
 
-[source_chat.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/source_chat.py) dùng `ContextBuilder(source_id=..., include_insights=True, include_notes=False, max_tokens=50000)` để dựng context tập trung quanh một tài liệu nguồn. Luồng này trả về thêm `context_indicators`, gồm các ID nguồn và insight đã đưa vào prompt.
+Frontend có thể hiển thị: `Tên sách, trang 18`.
 
----
+### 6.2. Video/YouTube/audio
 
-## 5. Cơ chế Truy xuất (Retrieval Design)
+Với video, citation cần timestamp. Nếu transcript được chunk lại theo token, mỗi chunk nên giữ khoảng thời gian bao phủ hoặc danh sách segment gốc.
 
-### 5.1. Vector Search
+Ví dụ citation mong muốn:
 
-Hàm `vector_search()` trong domain notebook tạo embedding cho câu hỏi rồi gọi hàm SurrealQL `fn::vector_search`. Các migration vector search hiện gom dữ liệu từ nhiều bảng:
+```text
+[source:youtube_01 @ 02:05-02:23]
+```
 
-- `source_embedding`: đoạn nội dung đã chunk/embed từ tài liệu nguồn.
-- `source_insight`: insight sinh ra từ các transformation trên source.
-- `note`: ghi chú người dùng hoặc ghi chú AI có embedding.
+Hoặc nếu chỉ biết chunk:
 
-Kết quả trả về gồm ID bản ghi, tiêu đề, điểm tương đồng (`similarity`) và các đoạn khớp (`matches`). Migration `010_vector_search_opt_2.surrealql` bổ sung kiểm tra `embedding != none` và độ dài embedding để tránh so sánh vector lỗi.
+```text
+[source:youtube_01#chunk_8]
+```
 
-### 5.2. Full-text Search
+Sau đó backend/frontend map `chunk_8` về `start_time_ms` và `end_time_ms` để mở đúng đoạn.
 
-Hàm `text_search()` cũng tồn tại trong domain và migration, bao phủ `source.title`, `source.full_text`, `source_embedding.content`, `source_insight.content`, `note.title` và `note.content`. Tại thời điểm tài liệu này, endpoint `ask_notebook()` đang ưu tiên vector search; full-text search là năng lực nền để mở rộng hybrid retrieval.
+### 6.3. Mapping chunk dài về timestamp
 
-### 5.3. Context Builder
+Nếu một chunk gồm nhiều segment transcript, có hai cách:
 
-`ContextBuilder` quản lý các phần tử ngữ cảnh theo kiểu:
+| Cách | Ưu điểm | Hạn chế |
+| --- | --- | --- |
+| Dùng timestamp bao phủ toàn chunk | Dễ triển khai, luôn có vị trí phát lại. | Có thể mở đoạn hơi dài. |
+| Lưu segment refs và chọn segment liên quan nhất | Citation chính xác hơn. | Cần thêm logic chấm điểm trong chunk. |
 
-- `source`: trọng số mặc định 100.
-- `insight`: trọng số mặc định 75.
-- `note`: trọng số mặc định 50.
+Bản đầu nên dùng timestamp bao phủ toàn chunk, sau đó nâng cấp sang segment-level citation nếu cần.
 
-Sau khi thêm dữ liệu, builder loại trùng ID, sắp xếp theo priority và cắt bỏ các phần tử thấp ưu tiên nếu tổng token vượt `max_tokens`. Đây là lớp nền cho `source_chat.py` và `personal_agent.py`.
+## 7. Chống ảo giác
 
----
+RAG giảm ảo giác nhưng không loại bỏ hoàn toàn. Để tăng độ tin cậy, cần đánh giá riêng:
 
-## 6. Mô hình / Thư viện sử dụng (Models / Libraries)
+- tỷ lệ câu trả lời có claim không được context hỗ trợ;
+- tỷ lệ câu trả lời nói “không tìm thấy trong tài liệu” khi context thiếu;
+- tỷ lệ citation đúng nguồn;
+- tỷ lệ model trả lời ngoài phạm vi notebook.
 
-- **LangGraph:** điều phối graph hỏi đáp, chat và source chat.
-- **LangChain Core:** định nghĩa `SystemMessage`, `HumanMessage`, gọi `ainvoke`.
-- **ai-prompter + Jinja:** render prompt từ template độc lập với mã Python.
-- **PydanticOutputParser:** ép đầu ra chiến lược tìm kiếm trong `ask.py` về schema `Strategy`.
-- **SurrealDB / SurrealQL:** lưu dữ liệu đồ thị, embedding và hàm truy xuất.
-- **Ollama hoặc OpenAI-compatible local/private endpoint:** mô hình chat và embedding thông qua `ModelManager` và `provision_langchain_model`.
+Prompt nên yêu cầu model:
 
----
+- chỉ trả lời từ context;
+- nói rõ khi không đủ dữ liệu;
+- không tự suy diễn từ kiến thức chung nếu câu hỏi yêu cầu căn cứ tài liệu.
 
-## 7. Dữ liệu Đầu ra (Output)
+## 8. Chỉ số đánh giá
 
-- Câu trả lời dạng văn bản theo ngôn ngữ câu hỏi của người dùng.
-- Danh sách citations được trích từ nội dung câu trả lời:
-  - Chat endpoint dùng regex để bắt `[source:*]`, `[note:*]`, `[insight:*]`.
-  - Ask endpoint so khớp các ID context xuất hiện trong câu trả lời.
-- `session_id` cho hội thoại notebook.
-- Với source chat, graph trả thêm `source`, `insights`, `context` và `context_indicators`.
+| Nhóm | Chỉ số |
+| --- | --- |
+| Retrieval | Hit Rate@K, MRR, latency, tỷ lệ fallback. |
+| Citation | Citation precision, citation recall, invalid citation rate. |
+| Generation | Faithfulness, answer relevance, refusal correctness khi thiếu dữ liệu. |
+| Vận hành | tokens/second, thời gian phản hồi p50/p95, số lỗi OOM/timeout. |
 
----
+## 9. Kết luận
 
-## 8. Chính sách Bảo mật và Quyền riêng tư
-
-- Các graph `ask.py`, `chat.py` và `source_chat.py` kiểm tra provider mode. Nếu phát hiện provider external, prompt/payload được quét bằng `scan_text_for_privacy()` và che mờ bằng `redact_text_for_privacy()` trước khi gửi.
-- Lớp `ModelManager` hiện chặn các provider cloud không thuộc `ollama` hoặc `openai_compatible`, phù hợp với chính sách local-first.
-- Prompt chat và ask yêu cầu không bịa ID nguồn. Tuy nhiên, việc ép citations vẫn phụ thuộc vào tuân thủ của mô hình, nên backend tiếp tục hậu xử lý danh sách ID xuất hiện trong câu trả lời.
-
----
-
-## 9. Quan hệ với các Phân hệ khác (Pipeline Connections)
-
-- Nhận dữ liệu từ pipeline nhập liệu và vector hóa tài liệu nguồn.
-- Đọc insight sinh bởi `source_graph` và các transformation.
-- Cấp ngữ cảnh cho Evidence Workspace, Chat, Ask và Source Chat.
-- Dùng chung cấu hình mô hình từ `my_notebook/ai`.
-- Chia sẻ ranh giới bảo mật với `privacy-security.md` và Privacy Gate.
-
----
-
-## 10. Trạng thái Triển khai & Nhận xét (Implementation Status & Evaluation)
-
-- **Trạng thái:** Đã triển khai ở backend cho notebook chat/ask, source chat và ask graph; hybrid retrieval đầy đủ vẫn ở mức mở rộng vì endpoint hiện ưu tiên vector search.
-- **Hành vi quan sát từ mã nguồn:**
-  - `POST /api/notebooks/{notebook_id}/chat` có kiểm tra notebook, dựng context từ selection, dùng LangGraph checkpoint và trả citations.
-  - `POST /api/notebooks/{notebook_id}/ask` có ba tầng ngữ cảnh: selection, vector search, fallback toàn notebook.
-  - `ask.py` có orchestration nhiều bước: lập chiến lược, truy xuất song song, trả lời từng nhánh và tổng hợp cuối.
-  - `ContextBuilder` đã có cơ chế priority/token budget để tránh prompt quá lớn.
-- **Kiểm thử liên quan:** `tests/api/test_notebooks.py` có test cho notebook chat/ask API. Tài liệu này không khẳng định frontend đã tiêu thụ đầy đủ mọi biến thể graph nếu chưa kiểm chứng trực tiếp giao diện.
-
----
-
-## 11. Hạn chế và Cải tiến tiếp theo (Limitations & Future Improvements)
-
-- Cần hợp nhất rõ ràng hơn giữa endpoint `ask_notebook()` và LangGraph `ask.py` để tránh tồn tại hai chiến lược RAG song song.
-- Cần bổ sung hybrid retrieval thực sự ở endpoint, kết hợp điểm full-text và vector thay vì chỉ fallback theo từng tầng.
-- Cần thêm bước xác thực citations ở backend: chỉ chấp nhận citation nằm trong tập ID context đã cấp cho mô hình.
-- Cần test tích hợp với SurrealDB thật cho `fn::vector_search` và `fn::text_search`.
-- Cần đo chất lượng câu trả lời bằng bộ câu hỏi chuẩn: độ chính xác, độ phủ citation, hallucination rate và thời gian phản hồi.
-
----
-
-## 12. Diễn giải sẵn cho Luận văn (Thesis-ready Explanation)
-
-Phân hệ RAG của My Notebook được thiết kế như một lớp truy vấn tri thức cá nhân. Thay vì để mô hình ngôn ngữ trả lời hoàn toàn từ tham số đã học, hệ thống đưa vào prompt các tài liệu, ghi chú và insight có liên quan được truy xuất từ cơ sở dữ liệu cục bộ. Cơ chế này giúp câu trả lời bám sát dữ liệu thật của người dùng, có thể dẫn nguồn bằng ID bản ghi và vẫn giữ dữ liệu riêng tư trong môi trường local-first. Điểm khác biệt quan trọng của thiết kế là RAG không chỉ là một truy vấn vector đơn lẻ, mà gồm nhiều đường ngữ cảnh: lựa chọn thủ công của người dùng, truy xuất vector tự động, fallback theo notebook, context builder theo token budget và đồ thị LangGraph có khả năng tách câu hỏi thành nhiều truy vấn con.
+Phân hệ RAG hiện đã có đường chạy thực tế: context được chọn thủ công, vector search, prompt local LLM và citation tag. Để đạt mức tin cậy của một sản phẩm công bố rộng, cần bổ sung hybrid retrieval có đo lường, hậu kiểm citation bắt buộc, metadata trang/timestamp cho nguồn đa phương tiện và bộ đánh giá 30-50 câu hỏi có đáp án chuẩn.

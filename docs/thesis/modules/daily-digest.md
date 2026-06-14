@@ -6,8 +6,8 @@ Phân hệ Daily Digest chịu trách nhiệm tổng hợp, cô đọng toàn b�
 
 ## 1. Mục tiêu (Objective)
 - Tự động hóa việc tổng hợp thông tin hàng ngày giúp người dùng nhanh chóng nắm bắt tiến trình học tập và làm việc.
-- Thực thi hoàn toàn ngoại tuyến (offline) sử dụng mô hình ngôn ngữ lớn cục bộ (Local LLM).
-- Đảm bảo an toàn thông tin tuyệt đối bằng cách kiểm duyệt dữ liệu qua chốt chặn bảo mật (Privacy Gate) và lọc nhạy cảm trước khi gửi tới LLM.
+- Ưu tiên thực thi ngoại tuyến bằng mô hình ngôn ngữ lớn cục bộ (Local LLM).
+- Giảm rủi ro rò rỉ thông tin bằng cách kiểm duyệt dữ liệu qua chốt chặn bảo mật (Privacy Gate) và lọc nhạy cảm trước khi gửi tới LLM.
 - Giữ vết nguồn gốc thông tin (trace/citation) và ghi nhật ký hoạt động (tokens, note ID).
 
 ---
@@ -84,11 +84,11 @@ flowchart TD
 ---
 
 ## 8. Trạng thái Triển khai & Nhận xét (Implementation Status & Evaluation)
-- **Trạng thái:** **Đã hoàn thiện E2E (End-to-End)**.
-- **Hành vi quan sát:**
-  - Khi có dữ liệu mới, hệ thống sinh ra bản tin tóm tắt và ghi nhận đầy đủ trace/citation chuẩn xác.
-  - Khi phát hiện secrets (như OpenAI key hay AWS key), chốt chặn bảo mật Privacy Gate hoạt động hiệu quả, ngăn chặn request và hiển thị cảnh báo đỏ chi tiết trên UI.
+- **Trạng thái:** **Đã có đường chạy E2E cơ bản**.
+- **Hành vi quan sát cần kiểm chứng bằng bộ đánh giá:**
+  - Khi có dữ liệu mới, hệ thống có thể sinh bản tin tóm tắt và ghi nhận trace/citation metadata.
+  - Khi phát hiện secrets (như OpenAI key hay AWS key), Privacy Gate được kỳ vọng chặn request và hiển thị cảnh báo trên UI; cần tiếp tục đo tỷ lệ false positive/false negative trên bộ dữ liệu kiểm thử.
   - Endpoint lấy bản tin mới nhất chỉ đọc các ghi chú có `origin = 'daily_digest'`, tránh nhầm lẫn với các ghi chú `insight` do công thức AI khác tạo ra.
   - Lọc bỏ hoàn toàn mock data trên UI, dashboard đồng bộ trực tiếp với số lượng ghi chú và tài liệu thật của người dùng qua endpoint `/api/digest/summary`.
-- **Hạn chế:** Tốc độ tạo bản tin digest phụ thuộc vào cấu hình phần cứng cục bộ chạy Ollama.
-- **Đề xuất cải tiến:** Tích hợp cơ chế lập lịch tự động (cron job cục bộ) để sinh digest vào một giờ cố định mỗi sáng thay vì chỉ kích hoạt thủ công.
+- **Hạn chế:** Tốc độ tạo bản tin digest phụ thuộc vào cấu hình phần cứng cục bộ chạy Ollama; chất lượng tóm tắt và độ chính xác citation cần được đo bằng golden dataset.
+- **Đề xuất cải tiến:** Tích hợp cơ chế lập lịch tự động (cron job cục bộ), hàng đợi tài nguyên AI và bộ đánh giá định kỳ cho digest.

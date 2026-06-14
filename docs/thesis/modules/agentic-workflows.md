@@ -1,182 +1,177 @@
-# Phân hệ Agentic Workflows và Điều phối LangGraph (Agentic Workflows Module)
+# Phân hệ Agentic Workflows và điều phối LangGraph
 
-Tài liệu này đặc tả cách **My Notebook** sử dụng LangGraph để điều phối các workflow AI nhiều bước. Trong phạm vi dự án, "agentic" được hiểu là các đồ thị có trạng thái, có node chuyên trách, có nhánh điều kiện và có lưu vết, không phải một tác nhân tự trị mở hoàn toàn có quyền tự ý gọi mọi công cụ bên ngoài.
+Tài liệu này mô tả các workflow dùng **LangGraph** trong My Notebook. Trọng tâm là cách hệ thống tách tác vụ AI thành các node có trạng thái, cách kiểm soát lỗi, và những phần cần bổ sung để workflow ổn định hơn với mô hình local.
 
----
+## 1. Mô hình đồ thị có trạng thái
 
-## 1. Mục tiêu (Objective)
+Một workflow LangGraph có thể được mô hình hóa thành:
 
-- Chuẩn hóa các tác vụ AI thành workflow có thể đọc, kiểm thử và mở rộng.
-- Tách rõ từng trách nhiệm: nạp cấu hình, dựng ngữ cảnh, kiểm tra bảo mật, gọi mô hình, lưu kết quả và ghi trace.
-- Giữ dữ liệu riêng tư bằng provider policy, Privacy Gate và redaction trước khi gọi mô hình.
-- Cho phép các bước độc lập chạy song song khi phù hợp, ví dụ transformation trên source hoặc subquery trong Ask Graph.
-- Tạo metadata phục vụ luận văn: input IDs, model ID, provider mode, prompt version, output note và privacy report.
+$$G = (V, E, S, f)$$
 
----
+Trong đó:
 
-## 2. Các tệp tin liên quan (Related Files)
-
-- **Source Processing Graph:** [source.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/source.py) - xử lý nguồn, lưu nội dung, vector hóa và chạy transformation tùy chọn.
-- **Transformation Graph:** [transformation.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/transformation.py) - chạy một công thức biến đổi trên văn bản.
-- **Personal Agent Graph:** [personal_agent.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/personal_agent.py) - điều phối Context Pack, Recipe, Privacy Gate và RecipeRun.
-- **Ask Graph:** [ask.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/ask.py) - lập chiến lược truy vấn, truy xuất song song và tổng hợp câu trả lời.
-- **Chat Graph:** [chat.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/chat.py) - hội thoại notebook có checkpoint.
-- **Source Chat Graph:** [source_chat.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/source_chat.py) - hội thoại theo một source.
-- **Recipe Service:** [recipe_service.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/api/recipe_service.py) - API service gọi `personal_agent_graph` và tạo/cập nhật `PrivacyReport`.
-- **Model Layer:** [models.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/ai/models.py), [model_discovery.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/ai/model_discovery.py), [provision.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/ai/provision.py).
-
----
-
-## 3. Dữ liệu Đầu vào (Input)
-
-- Nguồn dữ liệu mới cần xử lý (`SourceState`) gồm `content_state`, `source_id`, `notebook_ids`, `apply_transformations` và cờ `embed`.
-- Recipe run gồm `recipe_id`, `context_pack_id`, `notebook_id`, `model_id` và cấu hình provider mode.
-- Câu hỏi của người dùng cho Ask Graph.
-- Tin nhắn hội thoại và `thread_id` cho chat graph.
-- Cấu hình mô hình mặc định: chat, tools, transformation, embedding, speech-to-text và large-context model.
-
----
-
-## 4. Các Workflow chính (Main Workflows)
-
-### 4.1. Source Processing Graph
+- `V` là tập node xử lý;
+- `E` là các cạnh chuyển tiếp;
+- `S` là state được truyền qua workflow;
+- `f` là điều kiện rẽ nhánh hoặc hàm tạo nhánh song song.
 
 ```mermaid
 flowchart TD
-    A[START] --> B[content_process]
-    B --> C[save_source]
-    C --> D{apply_transformations?}
-    D -->|Có| E1[transform_content 1]
-    D -->|Có| E2[transform_content n]
-    D -->|Không| F[END]
-    E1 --> F
-    E2 --> F
+    A[START] --> B[Node 1]
+    B --> C{Conditional Edge}
+    C -->|Pass| D[Node 2]
+    C -->|Fail| E[Error / Stop]
+    D --> F[END]
+    E --> F
 ```
 
-[source.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/source.py) dùng `content_core.extract_content()` để trích xuất nội dung từ URL, tài liệu hoặc audio/video. Node `save_source` lưu `full_text`, asset và tiêu đề vào `Source`. Nếu cờ `embed` bật, source được gọi `source.vectorize()` để phục vụ vector search. Nếu có danh sách transformation, graph dùng `Send("transform_content", ...)` để chạy các công thức AI trên cùng một source và lưu kết quả thành `source_insight`.
+Lợi ích của cách tổ chức này:
 
-### 4.2. Transformation Graph
+- tách workflow AI thành các bước nhỏ;
+- dễ ghi trace và debug;
+- có thể rẽ nhánh hoặc chạy song song;
+- dễ gắn kiểm tra privacy trước khi gọi model.
 
-`transformation.py` là graph một node, nhận `input_text` và một `Transformation`, render prompt bằng `ai-prompter`, cấp phát mô hình qua `provision_langchain_model()`, gọi `ainvoke()` và làm sạch nội dung suy luận thừa bằng `clean_thinking_content()`. Đây là primitive được tái sử dụng bởi Source Graph và Personal Agent Graph.
+## 2. Các graph chính trong codebase
 
-### 4.3. Personal Agent Graph cho Recipe và Context Pack
+| Graph | Mã nguồn | Mục đích |
+| --- | --- | --- |
+| `source_graph` | `my_notebook/graphs/source.py` | Trích xuất nội dung nguồn, lưu source và kích hoạt vectorization. |
+| `ask_graph` | `my_notebook/graphs/ask.py` | Lập chiến lược tìm kiếm, chạy các nhánh retrieval và tổng hợp answer. |
+| `source_chat_graph` | `my_notebook/graphs/source_chat.py` | Chat dựa trên một nguồn cụ thể. |
+| `transform_graph` | `my_notebook/graphs/transformation.py` | Chạy prompt transformation trên input. |
+| `personal_agent_graph` | `my_notebook/graphs/personal_agent.py` | Chạy recipe từ context pack, kiểm tra privacy/provider và lưu output. |
+
+## 3. Ask Graph: plan-search-synthesize thay vì agent tự lặp nhiều vòng
+
+Tài liệu trước đây mô tả Ask Graph như một agent tự suy luận và gọi công cụ nhiều vòng. Cách gọi này dễ gây hiểu nhầm. Hiện trạng gần hơn với mô hình **plan-search-synthesize**:
+
+1. **Plan:** node `agent` yêu cầu LLM tạo `Strategy` gồm các search term.
+2. **Search/Answer branches:** graph dùng `Send` để chạy nhánh `provide_answer` cho từng search term.
+3. **Synthesize:** node `write_final_answer` tổng hợp các câu trả lời phụ thành câu trả lời cuối.
 
 ```mermaid
 flowchart TD
-    A[START] --> B[load_configuration]
-    B --> C[build_context_and_verify]
-    C --> D{Provider/context hợp lệ?}
-    D -->|Không| E[SecurityError]
-    D -->|Có| F[run_recipe]
-    F --> G[save_output_and_trace]
-    G --> H[END]
+    A[Question] --> B[agent: Strategy JSON]
+    B --> C1[provide_answer: search 1]
+    B --> C2[provide_answer: search 2]
+    B --> C3[provide_answer: search n]
+    C1 --> D[write_final_answer]
+    C2 --> D
+    C3 --> D
+    D --> E[Final answer]
 ```
 
-[personal_agent.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/graphs/personal_agent.py) điều phối luồng chạy Recipe AI:
+Graph này có một bước “reasoning để lập kế hoạch”, nhưng không phải ReAct nhiều vòng `Thought -> Action -> Observation` lặp lại cho đến khi dừng. Vì vậy khi viết luận văn nên dùng thuật ngữ “multi-branch search synthesis” hoặc “plan-search-synthesize” để chính xác hơn.
 
-1. `load_configuration`: nạp `ContextPack` từ cơ sở dữ liệu.
-2. `build_context_and_verify`: gọi `build_mixed_context()` để gom source/note theo `max_tokens`, quét privacy bằng `scan_text_for_privacy()`, kiểm tra provider của model và đối chiếu với `ContextPack.provider_allowed_modes`.
-3. `run_recipe`: lấy `Transformation` theo `recipe_id` và gọi `transform_graph.ainvoke()`.
-4. `save_output_and_trace`: lưu kết quả thành `Note`, liên kết notebook, tạo `RecipeRun` gồm `recipe_id`, `input_ids`, `model_id`, `provider_mode`, `prompt_version` và `output_note_id`.
+## 4. Personal Agent Graph
 
-Ở tầng service, [recipe_service.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/api/recipe_service.py) bổ sung chốt chặn `check_privacy_gate()` trước khi gọi graph, chặn `provider_mode == "external"` theo chính sách bảo mật cục bộ và tạo/cập nhật `PrivacyReport`.
+Personal Agent Graph điều phối recipe:
 
-### 4.4. Ask Graph
+1. `load_configuration`: tải context pack, recipe và cấu hình cần thiết.
+2. `build_context_and_verify`: dựng context, kiểm tra privacy và provider mode.
+3. `run_recipe`: gọi transformation graph để sinh output.
+4. `save_output_and_trace`: lưu kết quả thành note và ghi trace metadata.
 
-Ask Graph có tính agentic rõ nhất trong nhóm RAG:
+Điểm mạnh của workflow này là đặt privacy gate trước bước gọi LLM. Nếu dữ liệu nhạy cảm hoặc provider không hợp lệ, workflow dừng trước khi nội dung đi vào model.
 
-- Node `agent`: dùng LLM tools model để sinh `Strategy` có tối đa 5 truy vấn con.
-- Conditional edge `trigger_queries`: phát nhiều `Send` tới node `provide_answer`.
-- Node `provide_answer`: mỗi nhánh gọi `vector_search()`, render prompt với kết quả và ID thật.
-- Node `write_final_answer`: tổng hợp các câu trả lời nhánh thành câu trả lời cuối.
+## 5. Source Graph
 
-Thiết kế này giúp một câu hỏi phức tạp được tách thành các hướng tìm kiếm nhỏ, thay vì phụ thuộc vào một truy vấn vector duy nhất.
+Source Graph xử lý đầu vào:
 
-### 4.5. Chat và Source Chat Graph
+1. nhận source hoặc inbox item;
+2. gọi `content-core` để trích xuất nội dung;
+3. lưu `full_text`;
+4. gọi vectorization nếu cấu hình cho phép.
 
-`chat.py` và `source_chat.py` là các graph một node có checkpoint bằng `SqliteSaver`. Hai graph này không lập kế hoạch nhiều bước, nhưng vẫn dùng LangGraph để quản lý state hội thoại, prompt hệ thống và bộ nhớ theo `thread_id`.
+Với tài liệu dài hoặc đa phương tiện, Source Graph là nơi nên bổ sung metadata trang/timestamp và token-aware chunking.
 
----
+## 6. Vòng đời state
 
-## 5. Lớp Mô hình và Điều phối Provider
+### 6.1. Rủi ro hiện tại
 
-### 5.1. Model Discovery
+State có thể chứa nhiều dữ liệu lớn:
 
-[model_discovery.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/ai/model_discovery.py) tự động phát hiện mô hình từ:
+- full context từ context pack;
+- search results;
+- partial answers;
+- prompt input/output;
+- error metadata;
+- trace thông tin recipe.
 
-- Ollama local qua endpoint `/api/tags`.
-- OpenAI-compatible endpoint thông qua credential hoặc biến môi trường.
+Nếu workflow mở rộng thêm nhiều nhánh hoặc xử lý tài liệu dài, state phình to sẽ làm tăng RAM, log khó đọc và tăng nguy cơ lưu trùng dữ liệu nhạy cảm.
 
-Hệ thống phân loại model theo pattern tên thành các nhóm như `language`, `embedding`, `speech_to_text`, `text_to_speech`. Kết quả có thể được đồng bộ vào bảng `model`.
+### 6.2. Chính sách state lifecycle đề xuất
 
-### 5.2. Model Manager
+| Chính sách | Cách áp dụng |
+| --- | --- |
+| Prune sau mỗi node | Node sau khi dùng xong field lớn nên trả state không chứa field đó nữa. |
+| Lưu ID thay vì full text | State giữ `source_id`, `note_id`, `chunk_id`; full text chỉ tải khi render prompt. |
+| Giới hạn số nhánh | Ask Graph giới hạn số search terms để tránh nổ số request LLM/retrieval. |
+| Trace rút gọn | Chỉ ghi metadata, token count, IDs và lỗi đã redacted. |
+| Context cap | Mọi prompt đi vào model phải qua token budget. |
 
-[models.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/ai/models.py) chịu trách nhiệm lấy model theo ID hoặc theo default model. Lớp này chặn provider cloud không nằm trong danh sách cho phép (`ollama`, `openai_compatible`) và ném `ConfigurationError` nếu vi phạm chính sách local-first.
+## 7. Parser fallback cho local LLM
 
-### 5.3. Provisioning
+### 7.1. Hiện trạng
 
-[provision.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/my_notebook/ai/provision.py) chọn mô hình LangChain phù hợp dựa trên:
+Ask Graph dùng `PydanticOutputParser` để parse chiến lược tìm kiếm. Podcast service có helper parse JSON. Các lỗi được bắt ở một số điểm, nhưng chưa có một cơ chế self-correction thống nhất.
 
-- `model_id` tường minh nếu người dùng hoặc workflow truyền vào.
-- Default model theo loại tác vụ (`chat`, `tools`, `transformation`, ...).
-- Large-context model nếu prompt vượt ngưỡng token lớn.
+### 7.2. Vấn đề
 
----
+Model local nhỏ có thể trả:
 
-## 6. Dữ liệu Đầu ra (Output)
+- JSON kèm văn bản giải thích;
+- thiếu field bắt buộc;
+- field sai kiểu;
+- markdown fenced code;
+- danh sách search dài vượt giới hạn.
 
-- `Source.full_text`, asset và title sau khi xử lý content.
-- `source_insight` từ transformation trên source.
-- `Note` loại insight hoặc note kết quả từ Recipe.
-- `RecipeRun` ghi trace đầu vào/đầu ra của workflow.
-- `PrivacyReport` cho hành động chạy recipe.
-- `final_answer` hoặc `messages` trong các graph hỏi đáp.
-- `context_indicators` cho source chat để biết nguồn/insight nào đã được đưa vào prompt.
+### 7.3. Hướng xử lý
 
----
+Mỗi node cần output có cấu trúc nên có fallback:
 
-## 7. Chính sách Bảo mật áp dụng (Security & Privacy Safeguards)
+1. parse bằng schema chính;
+2. thử extract JSON object/list từ text;
+3. gọi self-correction prompt với lỗi parser;
+4. nếu vẫn lỗi, dùng chiến lược mặc định an toàn;
+5. ghi metric `schema_compliance`.
 
-- External provider bị chặn ở `recipe_service.execute_recipe()` khi `provider_mode == "external"`.
-- `personal_agent.py` kiểm tra provider của model, chỉ cho phép `ollama` và `openai_compatible` trong local policy hiện tại.
-- `ContextPack.provider_allowed_modes` là ràng buộc dữ liệu: nếu gói ngữ cảnh chỉ cho phép local, graph không được dùng provider khác.
-- `ask.py`, `chat.py` và `source_chat.py` có nhánh quét và redaction prompt khi phát hiện provider external.
-- Lỗi hệ thống ở API được map sang thông báo chung, log chi tiết nằm server-side để tránh rò rỉ nội dung thô.
+Ví dụ với Ask Graph, fallback đơn giản là dùng chính câu hỏi gốc làm một search term thay vì dừng toàn bộ workflow.
 
----
+## 8. Ngắt vòng lặp và timeout
 
-## 8. Quan hệ với các Phân hệ khác (Pipeline Connections)
+Các graph hiện tại chủ yếu là DAG ngắn, ít nguy cơ vòng lặp vô hạn hơn agent tự gọi tool nhiều vòng. Tuy vậy, vẫn cần timeout ở mức vận hành vì node có thể treo do:
 
-- **Data Pipeline:** Source Graph là đầu vào cho chunking/vector search và các insight downstream.
-- **RAG:** Ask Graph, Chat Graph và Source Chat Graph dùng trực tiếp context/retrieval layer.
-- **Evidence Workspace:** Personal Agent Graph chạy Recipe trên Context Pack do người dùng chọn từ giao diện workspace.
-- **Privacy & Security:** Mọi workflow gửi dữ liệu vào LLM phải đi qua provider policy, privacy scan hoặc Privacy Gate tùy đường gọi.
-- **Export:** Note/insight sinh bởi agentic workflows có thể được xuất qua safe export pipeline.
+- Ollama không phản hồi;
+- SurrealDB chậm;
+- extraction tài liệu lớn;
+- embedding model bị lỗi;
+- request bị kẹt trong queue.
 
----
+Hạng mục nên bổ sung:
 
-## 9. Trạng thái Triển khai & Nhận xét (Implementation Status & Evaluation)
+- timeout cho từng node gọi model;
+- timeout toàn workflow;
+- trạng thái `failed` có lỗi đã redacted;
+- cancel job từ UI;
+- giới hạn concurrency model qua semaphore/queue.
 
-- **Trạng thái:** Đã triển khai các graph lõi bằng LangGraph; một số nhánh còn mang tính workflow deterministic hơn là autonomous agent.
-- **Hành vi quan sát từ mã nguồn:**
-  - Source Graph có nhánh transformation song song qua `Send`.
-  - Ask Graph có chiến lược truy vấn có cấu trúc, truy xuất song song và tổng hợp cuối.
-  - Personal Agent Graph lưu kết quả thành Note và ghi `RecipeRun`.
-  - Chat Graph và Source Chat Graph dùng SQLite checkpoint để duy trì state hội thoại.
-  - Model layer enforce local-first provider policy trước khi tạo LangChain model.
+Không nên khẳng định hệ thống đã có circuit breaker `recursion_limit` cho mọi graph nếu code chưa thể hiện rõ cấu hình này.
 
----
+## 9. Đánh giá workflow
 
-## 10. Hạn chế và Cải tiến tiếp theo (Limitations & Future Improvements)
+Bộ đo nên gồm:
 
-- Cần giảm trùng lặp logic phát hiện provider mode giữa `ask.py`, `chat.py` và `source_chat.py` bằng helper dùng chung.
-- Cần chuẩn hóa một lớp trace chung cho mọi graph, không chỉ `RecipeRun`.
-- Cần bổ sung test tích hợp cho `personal_agent_graph` với SurrealDB thật, Context Pack thật và Privacy Report thật.
-- Cần bổ sung eval cho workflow agentic: tỷ lệ citation hợp lệ, thời gian xử lý, lỗi privacy gate, lỗi model provisioning và khả năng phục hồi khi node con thất bại.
-- Cần phân biệt rõ trong UI giữa "agentic workflow đã chạy thật" và "chat/ask trả lời tức thời" để người dùng hiểu loại trace nào đang được tạo.
+| Chỉ số | Ý nghĩa |
+| --- | --- |
+| Task completion rate | Tỷ lệ workflow hoàn tất không lỗi. |
+| Schema compliance rate | Tỷ lệ output JSON/Pydantic parse thành công. |
+| Average graph latency | Thời gian từ START đến END. |
+| Timeout rate | Tỷ lệ node/workflow quá thời gian. |
+| Privacy block correctness | Tỷ lệ chặn đúng khi context chứa dữ liệu nhạy cảm. |
+| Resource wait time | Thời gian chờ hàng đợi AI trước khi được chạy. |
 
----
+## 10. Kết luận
 
-## 11. Diễn giải sẵn cho Luận văn (Thesis-ready Explanation)
-
-Phân hệ agentic workflows của My Notebook biến các tác vụ AI thành những đồ thị xử lý có trạng thái. Thay vì gọi một mô hình ngôn ngữ trực tiếp từ giao diện, hệ thống chia tác vụ thành các node nhỏ: nạp cấu hình, dựng ngữ cảnh, kiểm tra an toàn, gọi mô hình, lưu kết quả và ghi trace. Cách tiếp cận này giúp workflow AI dễ kiểm chứng hơn, phù hợp với yêu cầu bảo mật dữ liệu cá nhân và tạo được bằng chứng thực nghiệm cho luận văn. LangGraph đóng vai trò như lớp điều phối, còn model manager, context builder và privacy gate là các lớp kiểm soát để đảm bảo mô hình chỉ nhận dữ liệu đúng phạm vi cho phép.
+LangGraph giúp My Notebook tổ chức các tác vụ AI thành workflow rõ ràng và có trace. Hiện trạng phù hợp để chứng minh kiến trúc agentic local-first, nhưng trước khi coi là production agent framework cần bổ sung quản lý vòng đời state, parser fallback/self-correction, timeout, hàng đợi suy luận và metric đánh giá workflow.

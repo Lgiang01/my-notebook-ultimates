@@ -1,112 +1,156 @@
-# Phân hệ Không gian làm việc Chứng cứ (Evidence Workspace Module)
+# Phân hệ không gian làm việc chứng cứ
 
-Tài liệu này đặc tả chi tiết thiết kế, kiến trúc và hiện thực hóa của phân hệ **Evidence Workspace v1** trong dự án **My Notebook**. Phân hệ này giải quyết bài toán cốt lộ: Kết nối các cấu phần Inbox, Web Clipper, Daily Digest, Recipe, Context Pack và Export thành một luồng công việc (workflow) tri thức hoàn chỉnh, local-first và private-by-default.
+**Evidence Workspace** là giao diện làm việc chính của từng notebook. Phân hệ này kết nối các nguồn tài liệu, ghi chú, context pack, recipe, AI chat và export thành một workflow local-first có thể kiểm tra được.
 
----
+## 1. Mục tiêu
 
-## 1. Giới thiệu (Overview)
+Workspace giải quyết ba nhu cầu:
 
-Phân hệ **Evidence Workspace** cung cấp giao diện làm việc chính cho người dùng để quản lý một Sổ tay (Notebook) cụ thể. Tại đây, người dùng có thể xem danh sách tài liệu nguồn thật, ghi chú thật từ SurrealDB, thực hiện lựa chọn tập bằng chứng (Evidence Set) để đóng gói thành một Gói ngữ cảnh thật (`ContextPack`), sau đó chạy các công thức xử lý AI (`Recipe`) và xuất bản dữ liệu an toàn (`Export`) qua chốt chặn bảo mật (`Privacy Gate`).
+1. **Xem và chọn chứng cứ:** người dùng duyệt source/note thật từ SurrealDB và chọn tập bằng chứng muốn dùng.
+2. **Chạy AI trên tập đã chọn:** tạo context pack, chạy recipe hoặc hỏi đáp trên nguồn/ghi chú.
+3. **Truy vết và xuất dữ liệu:** hiển thị trace metadata và export dữ liệu sau khi qua privacy/safe export.
 
+```text
+Sources / Notes -> Evidence selection -> Context Pack -> Recipe/Ask -> Note/Answer -> Trace -> Export
 ```
-[Sources / Notes thật] ──> [Đóng gói Context Pack] ──> [Chạy Recipe AI thật] ──> [Sinh Note Insight] ──> [Safe Export]
-```
 
----
+## 2. Luồng dữ liệu
 
-## 2. Kiến trúc và Luồng Dữ liệu (Architecture & Data Flow)
+1. Người dùng mở route notebook trên frontend.
+2. Frontend gọi API để lấy metadata notebook, danh sách source và note.
+3. Nội dung lớn như `source.full_text` hoặc `note.content` không nhất thiết được tải ngay trong danh sách; frontend tải chi tiết khi người dùng mở item.
+4. Người dùng chọn nhiều source/note để tạo context pack.
+5. Backend lưu context pack và cấu hình provider mode.
+6. Người dùng chạy recipe hoặc hỏi đáp.
+7. Backend chạy workflow AI local, lưu output note hoặc trả answer.
+8. Frontend hiển thị kết quả, citation nếu có và trace metadata.
 
-Quy trình xử lý đi qua các bước cụ thể từ frontend đến backend như sau:
+## 3. Thành phần backend
 
-1. **Lọc dữ liệu Sổ tay thật:** Khi người dùng truy cập route `/notebooks/[id]`, frontend tải thông tin chi tiết notebook cùng danh sách tài liệu nguồn và ghi chú liên kết thật từ cơ sở dữ liệu (thông qua API `/api/notebooks/{notebook_id}`).
-2. **Lựa chọn Chứng cứ & Tải trễ (Lazy Loading):** Để tối ưu hóa hiệu năng truyền tải và bảo mật dữ liệu, danh sách ban đầu không chứa trường văn bản thô cực lớn (`full_text` của sources hoặc `content` của notes). Khi người dùng nhấn xem một phần tử cụ thể, frontend thực hiện yêu cầu tải trễ (lazy load) nội dung chi tiết.
-3. **Đóng gói Context Pack thật:** Người dùng tick chọn nhiều nguồn/ghi chú qua các checkbox và bấm tạo Context Pack. Hệ thống gửi yêu cầu tạo một thực thể `ContextPack` lưu trong SurrealDB, lưu giữ vết liên kết và cấu hình bảo mật được phép (`provider_allowed_modes`).
-4. **Thực thi Recipe AI & Polling:** Khi người dùng chọn công thức AI (nhu Tóm tắt, Trích xuất Q&A) và kích hoạt thực thi:
-   - Hệ thống quét bảo mật toàn bộ dữ liệu gộp của Context Pack qua chốt chặn `check_privacy_gate()`. Nếu phát hiện khóa bí mật (API Keys/Credentials) và mô hình được yêu cầu gửi lên Cloud, hệ thống sẽ từ chối thực hiện và ném lỗi `SecurityError`.
-   - Backend kích hoạt đồ thị LangGraph `personal_agent_graph` để xử lý.
-   - Frontend thực hiện truy vấn trạng thái Recipe Run (`getRecipeRun`) theo cơ chế Polling định kỳ mỗi 1 giây cho đến khi hoàn thành hoặc thất bại.
-5. **Chèn và Đồng bộ Insight mới:** Note kết quả được sinh ra (loại `insight`) tự động đính kèm liên kết nguồn (`linked_source_ids`) và liên kết lượt chạy (`linked_recipe_run_id`), chèn trực tiếp vào notebook và đồng bộ giao diện hiển thị mà không cần reload trang.
+### 3.1. Notebook router
 
----
+`api/routers/notebooks.py` cung cấp các endpoint cho:
 
-## 3. Đặc tả API Backend (API Specification)
+- danh sách notebook;
+- chi tiết notebook;
+- danh sách source/note theo notebook;
+- tải chi tiết source/note;
+- hỏi đáp/chat trong notebook.
 
-Phân hệ sử dụng các API router chuyên trách:
+Các endpoint chi tiết giúp frontend áp dụng lazy loading, tránh tải toàn bộ nội dung lớn ngay khi mở trang.
 
-### 3.1. Notebook Router (`api/routers/notebooks.py`)
-* **`GET /api/notebooks`**:
-  * Trả về danh sách tất cả các sổ tay thật có trong hệ thống, sắp xếp theo thời gian cập nhật giảm dần, kèm theo counts (`source_count`, `note_count`).
-* **`GET /api/notebooks/{notebook_id}`**:
-  * Trả về chi tiết siêu dữ liệu của một sổ tay chỉ định. Trả về HTTP 404 nếu không tìm thấy ID.
-* **`GET /api/notebooks/{notebook_id}/sources`**:
-  * Trả về danh sách tài liệu nguồn liên kết với sổ tay qua quan hệ `reference`. Loại bỏ trường `full_text` để tối ưu hiệu năng.
-* **`GET /api/notebooks/{notebook_id}/notes`**:
-  * Trả về danh sách ghi chú liên kết với sổ tay qua quan hệ `artifact`. Loại bỏ trường `content` để tối ưu hiệu năng.
-* **`GET /api/notebooks/sources/{source_id}`**:
-  * Tải trễ nội dung đầy đủ (`full_text`) của một tài liệu nguồn chỉ định.
-* **`GET /api/notebooks/notes/{note_id}`**:
-  * Tải trễ nội dung đầy đủ (`content`) của một ghi chú chỉ định.
+### 3.2. Context Pack
 
-### 3.2. Context Pack Router (`api/routers/context_packs.py`)
-* **`POST /api/context-packs`**:
-  * Tiếp nhận danh sách `source_ids`, `note_ids`, và tên để tạo một gói ngữ cảnh mới. Trả về ID gói và tổng số tokens ước tính.
-* **`GET /api/context-packs/{context_pack_id}`**:
-  * Lấy chi tiết thông tin gói ngữ cảnh bao gồm danh sách nguồn/ghi chú đã chọn và cấu hình bảo mật được phép.
+Context pack lưu tập chứng cứ được người dùng chọn. Đây là ranh giới dữ liệu quan trọng vì recipe hoặc personal agent không nên tự ý dùng toàn bộ notebook nếu người dùng chỉ muốn xử lý một phần.
 
-### 3.3. Recipe Router (`api/routers/recipes.py`)
-* **`POST /api/recipes/{recipe_id}/runs`**:
-  * Chạy công thức biến đổi trên một gói ngữ cảnh đã đóng gói. Liên kết note kết quả với notebook chỉ định.
-* **`GET /api/recipes/runs/{run_id}`**:
-  * Trả về trạng thái xử lý của công thức (`pending`, `running`, `completed`, `failed`).
-* **`GET /api/recipes/notes/{note_id}`**:
-  * Truy xuất nội dung note do AI sinh ra sau khi chạy công thức hoàn thành.
+### 3.3. Recipe Run
 
-### 3.4. Export Router (`api/routers/exports.py`)
-* **`POST /api/exports`**:
-  * Tiếp nhận yêu cầu xuất bản dữ liệu cho Sổ tay. Thực hiện quét sạch các khóa bí mật và thông tin nhạy cảm trước khi ghi tệp Markdown hoặc tạo tệp nén.
+Recipe run là bản ghi trạng thái tác vụ AI. Khi workflow hoàn tất, output được lưu thành note, đồng thời trace metadata giúp người dùng biết kết quả được sinh từ recipe, context pack và provider nào.
 
----
+### 3.4. Export và Privacy
 
-## 4. Tích hợp Giao diện người dùng (Frontend Integration)
+Export service và privacy service đảm nhận việc quét/làm sạch dữ liệu trước khi xuất ra file. Đây là bước cần thiết vì note sinh bởi AI có thể chứa lại dữ liệu nhạy cảm từ nguồn gốc.
 
-Giao diện chi tiết Notebook sử dụng cấu trúc hiển thị 3 cột tối ưu (`Workspace3Cols.tsx`):
+## 4. Giao diện ba cột
 
-1. **Cột 1 (Danh sách điều hướng):**
-   - Hỗ trợ chuyển đổi nhanh giữa hai tab "Nguồn" và "Ghi chú".
-   - Bổ sung ô checkbox bên trái mỗi phần tử cho phép người dùng chọn nhiều phần tử để tạo bằng chứng (Evidence Set).
-2. **Cột 2 (Vùng xem chi tiết & Soạn thảo):**
-   - Khi click vào tài liệu/ghi chú, thực hiện gọi API tải trễ và hiển thị nội dung thô (hoặc khu soạn thảo ghi chú).
-3. **Cột 3 (Trình điều khiển thông minh):**
-   - Cung cấp hai tab con: **AI Copilot** (Chat giả lập cục bộ) và **Studio & Export** (Tác vụ workflow tri thức).
-   - Tab **Studio & Export** cho phép:
-     - Đóng gói các tài liệu/ghi chú đã tick chọn ở cột 1 thành một Context Pack thật.
-     - Lựa chọn Recipe AI và kích hoạt chạy Recipe thật trên Context Pack đó. Hiển thị thanh tiến trình loading và cập nhật trạng thái polling.
-     - Hiển thị **Trace Metadata** chi tiết ngay sau khi AI hoàn tất (Run ID, Recipe ID, Provider Mode, Context Pack ID, Số lượng chứng cứ đầu vào).
-     - Cho phép chọn định dạng (Markdown, JSON, Obsidian) và nhấn **Export** để xuất bản dữ liệu an toàn cục bộ.
+`Workspace3Cols.tsx` tổ chức màn hình theo ba vùng:
 
----
+| Vùng | Vai trò |
+| --- | --- |
+| Cột trái | Danh sách source/note, checkbox chọn chứng cứ. |
+| Cột giữa | Xem chi tiết source hoặc chỉnh/sửa note. |
+| Cột phải | AI Copilot, Studio, recipe run, trace và export. |
 
-## 5. Đánh giá kiểm thử (Verification)
+Thiết kế này phù hợp với tác vụ tri thức vì người dùng luôn nhìn được: nguồn dữ liệu, nội dung chi tiết và hành động AI trên cùng một màn hình.
 
-Tính năng Evidence Workspace v1 được bảo vệ bằng các lớp kiểm thử tự động:
+## 5. Lazy loading
 
-- **Tệp unit tests mới:** [test_notebooks.py](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/tests/api/test_notebooks.py)
-- **Nội dung kiểm thử:**
-  - `test_get_notebooks()`: Kiểm thử danh sách sổ tay có số lượng nguồn/ghi chú đính kèm chính xác.
-  - `test_get_notebook_detail_success()` & `test_get_notebook_detail_not_found()`: Kiểm thử xem chi tiết sổ tay và xử lý lỗi HTTP 404 cho định dạng không tồn tại.
-  - `test_get_notebook_sources()` & `test_get_notebook_notes()`: Đảm bảo lấy danh sách nguồn và ghi chú thật đúng liên kết đồ thị.
-  - `test_get_source_detail_success()` & `test_get_note_detail_success()`: Đảm bảo tải trễ lấy nội dung văn bản đầy đủ chính xác.
-- **Chạy kiểm thử:**
-  ```bash
-  uv run pytest tests/api/test_notebooks.py -v
-  ```
-  *Kết quả: Toàn bộ 7/7 bài kiểm thử đều vượt qua (PASSED) với thời gian thực thi tối ưu.*
+Lazy loading giúp giảm tải:
 
----
+- không truyền `full_text` dài trong danh sách ban đầu;
+- chỉ tải nội dung khi người dùng mở item;
+- giảm độ trễ khi notebook có nhiều nguồn;
+- giảm nguy cơ hiển thị hoặc log quá nhiều dữ liệu nhạy cảm.
 
-## 6. Chính sách Bảo mật áp dụng (Security & Privacy Safeguards)
+Điểm cần đảm bảo khi vận hành là xử lý race condition: nếu người dùng click nhiều item liên tiếp, UI phải hiển thị đúng item được chọn sau cùng.
 
-- **Local-only execution:** Không sử dụng các mô hình đám mây nếu chưa có cấu hình opt-in rõ ràng (mặc định `allow_external_providers = False`).
-- **Chốt chặn Privacy Gate:** Toàn bộ văn bản gộp trong Context Pack bắt buộc đi qua hàm kiểm duyệt nhạy cảm regex để ngăn chặn rò rỉ khóa bí mật và Unix/Windows local path ra môi trường mạng.
-- **Lọc sạch dữ liệu xuất bản:** Tệp xuất bản (`Export`) luôn được quét rà soát và lọc bỏ siêu dữ liệu AI nhạy cảm nếu cờ `include_ai_trace` được cấu hình là `False`.
-- **An toàn chống Spinner vô hạn:** Khi API backend xảy ra lỗi hoặc bị chặn bởi chính sách bảo mật, giao diện frontend hiển thị thông báo lỗi trực quan từ backend, không gây đơ giao diện hoặc chạy vòng lặp tải vô hạn.
+## 6. Polling và WebSocket
+
+### 6.1. Hiện trạng
+
+Frontend kiểm tra trạng thái recipe run bằng **HTTP polling** định kỳ khoảng 1 giây, tối đa một số lần nhất định. Cách này xuất hiện trong workspace/studio khi chạy recipe hoặc tác vụ nền.
+
+### 6.2. Vì sao polling 1 giây chấp nhận được trên localhost
+
+Trong bối cảnh My Notebook là ứng dụng cá nhân chạy cục bộ, polling có nhiều lợi ích:
+
+- request đi qua localhost nên độ trễ mạng gần như không đáng kể;
+- số lượng người dùng đồng thời thường là một;
+- trạng thái recipe không cần realtime từng mili-giây;
+- dễ debug bằng DevTools và log backend;
+- không phải duy trì connection lifecycle phức tạp;
+- ít rủi ro hơn khi đóng/mở tab hoặc backend restart.
+
+Với recipe chạy vài giây đến vài chục giây, polling 1 giây cho trải nghiệm đủ mượt mà mà không làm kiến trúc phức tạp.
+
+### 6.3. Khi nào cần WebSocket hoặc Server-Sent Events
+
+WebSocket/SSE nên được cân nhắc khi:
+
+- có nhiều user đồng thời;
+- muốn stream token trực tiếp từ LLM;
+- job có nhiều progress event nhỏ;
+- cần hủy/chỉnh job realtime;
+- triển khai qua mạng nội bộ hoặc server dùng chung;
+- polling tạo tải đáng kể lên backend.
+
+### 6.4. Đánh đổi
+
+| Tiêu chí | Polling HTTP | WebSocket/SSE |
+| --- | --- | --- |
+| Độ phức tạp | Thấp | Cao hơn |
+| Debug | Dễ | Khó hơn |
+| Phù hợp localhost cá nhân | Rất phù hợp | Có thể dư thừa |
+| Realtime progress | Vừa đủ | Tốt |
+| Streaming token | Không tối ưu | Phù hợp |
+| Khôi phục sau restart | Đơn giản nếu trạng thái nằm trong DB | Cần quản lý reconnect |
+
+Kết luận: polling 1 giây là lựa chọn hợp lý cho bản local-first hiện tại. WebSocket/SSE là hướng nâng cấp khi có streaming hoặc multi-user.
+
+## 7. Trace metadata
+
+Trace metadata giúp người dùng kiểm tra đầu ra AI:
+
+- recipe nào đã chạy;
+- context pack nào được dùng;
+- provider mode là gì;
+- input source/note gồm những ID nào;
+- output note nào được tạo.
+
+Đây là điểm quan trọng để biến AI từ “hộp đen” thành công cụ làm việc có thể kiểm toán.
+
+## 8. Bảo mật trong workspace
+
+Các biện pháp chính:
+
+- dùng provider local mặc định;
+- kiểm tra privacy trước khi chạy recipe;
+- không tải full content khi chưa cần;
+- hiển thị lỗi an toàn thay vì lỗi hệ thống thô;
+- export đi qua bước scrub/redaction;
+- trace nên lưu metadata vừa đủ, tránh sao chép toàn bộ nội dung nhạy cảm.
+
+## 9. Hạng mục cần bổ sung
+
+Trước khi công bố rộng:
+
+- trạng thái job bền vững hơn để khôi phục sau backend restart;
+- cancel/retry recipe run từ UI;
+- resource queue để tránh nhiều tác vụ AI chạy cùng lúc;
+- citation validation trước khi hiển thị badge;
+- progress chi tiết hơn cho ingest/embedding dài;
+- cân nhắc streaming nếu muốn hiển thị câu trả lời token-by-token.
+
+## 10. Kết luận
+
+Evidence Workspace là lớp UX gắn các module rời thành workflow dùng được: chọn chứng cứ, chạy AI, xem kết quả, kiểm tra trace và export. Với ứng dụng local cá nhân, polling 1 giây là đánh đổi hợp lý. Các nâng cấp realtime nên được triển khai sau khi đã có hàng đợi tài nguyên và trạng thái job ổn định.
