@@ -1,130 +1,164 @@
-# Luồng Công việc Mô hình AI (Model Workflow)
+# Luồng công việc mô hình AI
 
-Tài liệu này mô tả chi tiết cơ chế điều phối mô hình ngôn ngữ lớn (LLM), hoạt động của các đồ thị tác vụ LangGraph, việc quản lý prompt động và quy trình lưu vết siêu dữ liệu (tracing/citation) trong **My Notebook**. Tài liệu được chuẩn hóa phục vụ báo cáo luận văn tốt nghiệp.
+Tài liệu này mô tả cách **My Notebook** điều phối các mô hình AI cục bộ qua LangGraph, cách quản lý context/prompt, cách lưu trace và các giới hạn hiện tại khi dùng LLM nhỏ chạy local.
 
----
-
-## 1. Điều phối Đồ thị LangGraph (LangGraph Coordination Workflows)
-
-Hệ thống sử dụng **LangGraph** để xây dựng các đồ thị trạng thái tuần tự hoặc song song (State Graphs), cho phép quản lý các luồng hội thoại và xử lý AI phức tạp, bất đồng bộ và có khả năng phục hồi lỗi.
+## 1. Các workflow AI chính
 
 ```mermaid
-graph TD
-    subgraph Ask Graph Flow [1. Luồng Hỏi đáp Ask Graph]
-        A[START] --> B[agent: Tạo chiến lược 1-5 sub-searches]
-        B -->|Parallel Send| C[provide_answer: Tìm kiếm Vector & Trích xuất câu trả lời phụ]
-        C --> D[write_final_answer: Tổng hợp các câu trả lời phụ]
-        D --> E[END]
+flowchart TD
+    subgraph Ask["Ask Graph"]
+        A1[agent: lập chiến lược tìm kiếm] --> A2[provide_answer: retrieval + trả lời phụ]
+        A2 --> A3[write_final_answer: tổng hợp]
     end
 
-    subgraph Recipe Coordinator [2. Luồng Công thức Personal Agent Graph]
-        F[START] --> G[load_configuration: Nạp Context Pack]
-        G --> H[build_context_and_verify: Ghép ngữ cảnh & Quét bảo mật]
-        H --> I[run_recipe: Chạy transform_graph cho công thức]
-        I --> J[save_output_and_trace: Lưu Ghi chú & Tạo lịch sử RecipeRun]
-        J --> K[END]
+    subgraph Recipe["Personal Agent Graph"]
+        B1[load_configuration] --> B2[build_context_and_verify]
+        B2 --> B3[run_recipe]
+        B3 --> B4[save_output_and_trace]
+    end
+
+    subgraph Source["Source Graph"]
+        C1[content_process] --> C2[save_source]
+        C2 --> C3[vectorize]
     end
 ```
 
-### 1.1 Đồ thị Phối hợp Công thức (Personal Agent Graph)
-* **Tệp mã nguồn:** `my_notebook/graphs/personal_agent.py`
-* **Vai trò:** Điều phối việc chạy các công thức biến đổi (Recipes) dựa trên dữ liệu đầu vào thu thập từ Gói ngữ cảnh (Context Pack).
-* **Quy trình hoạt động:**
-  1. `load_configuration`: Truy vấn thông tin cấu hình của gói dữ liệu `ContextPack` chỉ định.
-  2. `build_context_and_verify`: Ghép các nguồn tài liệu và ghi chú đã chọn thành một văn bản ngữ cảnh duy nhất thông qua hàm `build_mixed_context`. Đồng thời, thực hiện quét dữ liệu nhạy cảm bằng `privacy_scan.py` và kiểm tra ranh giới tin cậy của mô hình được gọi. Nếu mô hình được cấu hình vượt quá ranh giới cho phép của gói dữ liệu, hệ thống sẽ dừng ngay lập tức.
-  3. `run_recipe`: Gọi đồ thị con `transform_graph` để xử lý chuỗi văn bản với prompt công thức đã chọn.
-  4. `save_output_and_trace`: Lưu đầu ra của công thức thành một ghi chú (`Note`) mới và lưu vết thực thi dưới dạng bản ghi lịch sử `RecipeRun`.
+| Workflow | Mã nguồn | Vai trò |
+| --- | --- | --- |
+| Source Graph | `my_notebook/graphs/source.py` | Trích xuất nội dung nguồn, lưu source và kích hoạt vectorization. |
+| Ask Graph | `my_notebook/graphs/ask.py` | Phân rã câu hỏi thành search terms, truy xuất ngữ cảnh và tổng hợp câu trả lời. |
+| Source Chat Graph | `my_notebook/graphs/source_chat.py` | Chat với một nguồn cụ thể bằng context builder. |
+| Transformation Graph | `my_notebook/graphs/transformation.py` | Chạy một transformation/prompt trên nội dung đầu vào. |
+| Personal Agent Graph | `my_notebook/graphs/personal_agent.py` | Chạy recipe trên context pack, kiểm tra privacy và lưu output note/trace. |
+| Daily Digest | `api/digest_service.py` | Tổng hợp nội dung mới trong ngày, quét privacy, gọi LLM và lưu note digest. |
 
-### 1.2 Đồ thị Biến đổi Văn bản (Transform Graph)
-* **Tệp mã nguồn:** `my_notebook/graphs/transformation.py`
-* **Vai trò:** Thực hiện xử lý một yêu cầu biến đổi văn bản đơn lẻ (tóm tắt, phân loại, dịch thuật...).
-* **Quy trình hoạt động:**
-  * Node `run_transformation` tiếp nhận đầu vào, nạp prompt mẫu của công thức từ thực thể `Transformation` thông qua thư viện `ai-prompter`.
-  * Thực hiện render prompt mẫu với dữ liệu đầu vào. Gửi yêu cầu đến mô hình ngôn ngữ lớn cục bộ thông qua hàm `provision_langchain_model`.
-  * Trích xuất nội dung văn bản đầu ra và làm sạch bằng hàm `clean_thinking_content` (loại bỏ các thẻ `<think>` sinh ra bởi các mô hình suy luận sâu như DeepSeek R1).
-  * Ghi nhận insight mới vào tài liệu nguồn thông qua hàm `source.add_insight()`.
+## 2. Quản lý mô hình local
 
-### 1.3 Đồ thị Hỏi đáp và Tổng hợp (Ask/Search Synthesis Graph)
-* **Tệp mã nguồn:** `my_notebook/graphs/ask.py`
-* **Vai trò:** Tiếp nhận câu hỏi phức tạp của người dùng, phân rã thành các câu hỏi phụ, thực hiện tìm kiếm song song và tổng hợp câu trả lời cuối cùng.
-* **Quy trình hoạt động:**
-  1. Node `agent`: Phân tích câu hỏi của người dùng và sinh ra một chiến lược (`Strategy`) gồm tối đa 5 truy vấn tìm kiếm phụ (`searches`) dưới dạng dữ liệu cấu trúc Pydantic.
-  2. Node `provide_answer`: Thực hiện song song (sử dụng API `Send` của LangGraph) cho từng truy vấn phụ. Node này gọi hàm `vector_search()` để tìm kiếm 10 đoạn văn bản tương quan nhất trong SurrealDB, gửi ngữ cảnh đó cho LLM cục bộ để trả lời riêng cho từng câu hỏi phụ.
-  3. Node `write_final_answer`: Tiếp nhận toàn bộ các câu trả lời phụ đã thu thập được từ bước trước và tổng hợp chúng thành một câu trả lời hoàn chỉnh, mạch lạc và có độ chính xác cao.
+### 2.1. Model discovery và provider gate
 
-### 1.4 Luồng Tổng hợp Bản tin Hàng ngày (Daily Digest Workflow)
-* **Tệp mã nguồn:** `api/digest_service.py`
-* **Vai trò:** Định kỳ hoặc theo yêu cầu thu thập dữ liệu nguồn và ghi chú mới trong 24 giờ, kiểm tra bảo mật, nạp prompt và thực thi LLM để tạo ra ghi chú tóm tắt tri thức.
-* **Quy trình hoạt động:**
-  1. **Tải dữ liệu:** Đọc toàn bộ các nguồn tài liệu và ghi chú được thêm/sửa đổi trong 24 giờ gần nhất.
-  2. **Kiểm tra Privacy Gate:** Gọi `check_privacy_gate()` với danh sách IDs của nguồn dữ liệu và toàn bộ văn bản ngữ cảnh. Nếu phát hiện vi phạm bảo mật, quá trình sẽ dừng ngay lập tức và báo lỗi `SecurityError`.
-  3. **Làm sạch dữ liệu (Redact):** Gọi hàm `redact_text_for_privacy()` che giấu API keys/credentials trong ngữ cảnh đầu vào.
-  4. **Nạp prompt & Sinh nội dung:** Đọc prompt hệ thống từ `prompts/digest/system.txt` và human template từ `prompts/digest/human.txt`, render ngữ cảnh sạch và gọi mô hình `chat` LLM cục bộ qua `ainvoke`.
-  5. **Lưu trữ và Ghi log:** Tạo ghi chú mới với loại `insight`, `origin = 'daily_digest'`, chế độ bảo mật `local`, đồng thời ghi log thông tin trạng thái, số token, note ID hoặc lỗi đã được che mờ vào bảng `digest_log`.
+`my_notebook/ai/models.py` và các module liên quan quản lý danh sách model. Thiết kế hiện tại ưu tiên provider local, đặc biệt là Ollama. Cấu hình `allow_external_providers = False` là chốt chặn quan trọng để tránh gửi dữ liệu riêng tư ra cloud ngoài ý muốn.
 
----
+Provider `openai_compatible` chỉ nên được dùng khi endpoint thực sự trỏ tới hạ tầng nội bộ/local. Nếu endpoint này trỏ ra Internet, nó phá vỡ triết lý local-first và cần bị chặn trong cấu hình vận hành.
 
-## 2. Quản lý và Cấp phát Mô hình Cục bộ (Local Model Execution)
+### 2.2. Cấp phát model theo kích thước context
 
-Hệ thống đặt ra giới hạn nghiêm ngặt nhằm ưu tiên chạy offline hoàn toàn để bảo vệ quyền riêng tư người dùng.
+`provision_langchain_model` có cơ chế chọn model phù hợp hơn khi prompt/context rất dài. Tuy nhiên, việc chuyển sang model context lớn không tự động giải quyết giới hạn phần cứng. Model context dài thường cần nhiều RAM/VRAM hơn và có thể chậm hơn đáng kể trên máy cá nhân.
 
-### 2.1 Quản lý Mô hình (`ModelManager`)
-* **Tệp mã nguồn:** `my_notebook/ai/models.py`
-* **Cơ chế hoạt động:**
-  * **Cấm Cloud Model ở mức mã nguồn:** Nhằm ngăn chặn dữ liệu cá nhân bị gửi lên cloud không kiểm soát, phương thức `get_model` lọc bỏ các nhà cung cấp đám mây:
-    ```python
-    provider_lower = model.provider.lower().replace("-", "_")
-    if provider_lower not in ("ollama", "openai_compatible"):
-        raise ConfigurationError("Cloud AI providers are disabled by local privacy policy.")
-    ```
-    Mọi mô hình sử dụng đều phải thuộc về `ollama` (chạy offline qua Docker/Local Service) hoặc `openai_compatible` (được cấu hình trỏ tới máy chủ cục bộ trong mạng LAN).
-  * **Tự động phát hiện mô hình cục bộ (Automatic Model Discovery):**
-    Thông qua `model_discovery.py`, hệ thống kết nối tới endpoint `/api/tags` của Ollama cục bộ để quét và đăng ký tự động các mô hình đang khả dụng vào cơ sở dữ liệu SurrealDB, phân loại loại mô hình (language hoặc embedding) dựa trên tên (ví dụ: llama, qwen, deepseek, nomic-embed).
+Vì vậy, quản trị context vẫn cần đi trước quản trị model:
 
-### 2.2 Cấp phát Động theo Kích thước Ngữ cảnh (`provision_langchain_model`)
-* **Tệp mã nguồn:** `my_notebook/ai/provision.py`
-* **Cơ chế hoạt động:**
-  * Khi thực thi một tác vụ AI, hệ thống tính toán tổng số lượng token của prompt đầu vào (`token_count`).
-  * Nếu số lượng token vượt quá ngưỡng **105,000 tokens**, hệ thống sẽ tự động chuyển đổi sang mô hình có ngữ cảnh lớn (`large_context_model` - ví dụ: các mô hình Llama-3-Gradient hoặc Qwen có cửa sổ ngữ cảnh cực rộng) thay vì sử dụng mô hình chat mặc định để tránh tràn bộ nhớ ngữ cảnh.
-  * Trả về thực thể `BaseChatModel` tương thích với LangChain thông qua phương thức `model.to_langchain()` của thư viện `esperanto`.
+- giới hạn token đầu vào;
+- ưu tiên nguồn quan trọng;
+- cắt bớt context ít liên quan;
+- tránh đưa toàn bộ tài liệu dài vào prompt nếu retrieval đủ tốt.
 
----
+## 3. Quản lý prompt
 
-## 3. Quản lý Prompt bằng Mẫu Jinja (Prompt Templates)
+Prompt được tách ra khỏi code trong thư mục `prompts/`. Các workflow dùng template để render câu hỏi, context, search result hoặc nội dung recipe. Cách này giúp điều chỉnh hành vi AI mà không phải sửa logic chính.
 
-* **Vị trí lưu trữ:** `prompts/`
-* **Công cụ hỗ trợ:** Thư viện `ai-prompter`.
-* **Mô tả:**
-  * Toàn bộ prompt hệ thống được tách rời khỏi mã nguồn Python và viết dưới dạng các tệp tin template `.jinja` (ví dụ: `ask/entry.jinja`, `ask/query_process.jinja`, `ask/final_answer.jinja`).
-  * Việc sử dụng công cụ `Prompter` giúp hệ thống render các prompt động một cách an toàn bằng cú pháp Jinja2, truyền các biến trạng thái từ đồ thị LangGraph (như danh sách kết quả tìm kiếm, lịch sử chat, nội dung ghi chú) vào prompt một cách dễ dàng và tường minh.
+Rủi ro cần ghi nhận:
 
----
+- LLM local nhỏ có thể không tuân thủ prompt nghiêm ngặt.
+- Prompt yêu cầu JSON/citation không đảm bảo model luôn xuất đúng.
+- Cần parser fallback và cơ chế tự sửa output nếu muốn vận hành ổn định.
 
-## 4. Sinh Trích dẫn & Truy vết Siêu dữ liệu (Citations & Trace Metadata)
+## 4. Context builder và token budget
 
-Để đáp ứng tiêu chuẩn học thuật của luận văn tốt nghiệp, hệ thống triển khai cơ chế sinh trích dẫn nguồn dữ liệu gốc và truy vết chuỗi cung ứng dữ liệu (Data Lineage) một cách khoa học:
+`ContextBuilder` trong `my_notebook/utils/context_builder.py` sắp xếp và cắt bớt context dựa trên độ ưu tiên và token budget. Đây là lớp bảo vệ quan trọng để tránh prompt quá dài.
 
-### 4.1 Cơ chế Sinh Trích dẫn (Citation Generation)
-* Trong node `provide_answer` của đồ thị `ask.py`, khi kết quả tìm kiếm vector được trả về từ SurrealDB, hệ thống thu thập danh sách định danh bản ghi (`ids = [r["id"] for r in results]`) tương ứng với từng đoạn văn bản.
-* Danh sách ID này được truyền trực tiếp vào template `ask/query_process.jinja`. Mô hình LLM được yêu cầu bắt buộc phải đánh dấu các nhận định của mình bằng các thẻ trích dẫn chứa ID nguồn tương ứng (ví dụ: `[source:xxx]`, `[note:yyy]`).
-* Nhờ đó, người dùng có thể click trực tiếp vào trích dẫn trên giao diện để mở tài liệu gốc, triệt tiêu hiện tượng ảo giác (hallucination) của LLM.
+Các nhóm dữ liệu thường được ưu tiên:
 
-### 4.2 Truy vết Siêu dữ liệu AI (Trace Metadata & RecipeRun)
-* **Trạng thái:** *Đã triển khai*.
-* Khi một công thức AI chạy thành công, node `save_output_and_trace` trong `personal_agent.py` lưu vết toàn bộ quá trình bằng cách tạo một bản ghi `RecipeRun` trong cơ sở dữ liệu:
-  * **`recipe_id`**: Định danh công thức AI đã chạy.
-  * **`input_ids`**: Danh sách ID của toàn bộ tài liệu nguồn (`source`) và ghi chú (`note`) nằm trong Gói ngữ cảnh đã đóng góp vào đầu vào cho LLM.
-  * **`model_id`**: Định danh mô hình đã thực thi tác vụ.
-  * **`provider_mode`**: Trạng thái bảo mật khi thực thi (local).
-  * **`output_note_id`**: ID của ghi chú kết quả được sinh ra.
-* Ghi chú kết quả sinh ra cũng được đính kèm các trường siêu dữ liệu bảo mật: `created_by_model`, `privacy_mode`, `linked_recipe_run_id`, và `linked_source_ids`.
-* **Ý nghĩa khoa học:** Tạo ra một cây phả hệ dữ liệu rõ ràng. Người dùng hoặc các kiểm toán viên bảo mật có thể truy vết ngược lại chính xác ghi chú AI này được tạo ra bởi mô hình nào, công thức nào, và từ những nguồn tài liệu thô nào của người dùng.
-* **Hiển thị giao diện (UI Integration):** Trong phiên bản Evidence Workspace v1, siêu dữ liệu trace này được render trực quan ngay trên cột Studio của giao diện Notebook (`Workspace3Cols`) sau khi Recipe chạy xong (bao gồm Run ID, Recipe ID, Provider Mode, Context Pack ID và số lượng nguồn đầu vào), đảm bảo tính minh bạch dữ liệu (Data Lineage) tuyệt đối cho người sử dụng.
+- source/full content hoặc insight có trọng số cao hơn;
+- note và nội dung phụ có trọng số thấp hơn;
+- dữ liệu vượt token budget bị loại khỏi context cuối.
 
-### 4.3 Truy vết và Lưu vết cho Daily Digest (Daily Digest Tracing)
-* **Trạng thái:** *Đã triển khai hoàn thiện*.
-* **Mô tả chi tiết:**
-  * Mỗi bản tin Daily Digest sau khi sinh ra sẽ được lưu vào cơ sở dữ liệu như một `Note` thông thường nhưng có trường `note_type` được đánh dấu là `insight`, `origin` là `daily_digest` và `privacy_mode` là `local`.
-  * Ghi chú này liên kết trực tiếp tới các tài liệu nguồn thô thông qua trường `linked_source_ids` (chứa danh sách ID của các tài liệu nguồn được tổng hợp trong 24 giờ qua).
-  * Mỗi lượt sinh thành công hoặc thất bại đều ghi nhận vào bảng `digest_log` lưu trữ `status`, `note_id`, `tokens_used`, `provider_mode`, `error_type`, `error_message` đã che mờ dữ liệu nhạy cảm và thời gian khởi tạo `created` để theo dõi hiệu suất và lịch sử vận hành của Local LLM.
-  * API lấy bản tin mới nhất lọc theo `origin = 'daily_digest'`, do đó không trộn lẫn ghi chú `insight` được tạo bởi các recipe khác.
+Điểm cần lưu ý: token counter hiện là ước lượng tiện dụng cho prompt/context. Với chunking embedding hoặc model-specific context, bản vận hành nên dùng tokenizer tương thích với model thực tế.
+
+## 5. Vòng đời state trong LangGraph
+
+### 5.1. Hiện trạng
+
+Các graph hiện truyền state qua node và lưu các trường như input, context, search term, partial answer, final answer, error hoặc trace metadata. Với các workflow ngắn, cách này đủ rõ ràng và dễ debug.
+
+### 5.2. Rủi ro khi state phình to
+
+Khi workflow phức tạp hơn, state có thể tăng nhanh:
+
+- Ask Graph có nhiều nhánh tìm kiếm song song.
+- Mỗi nhánh giữ search result và answer phụ.
+- Recipe có thể giữ context pack dài.
+- Digest hoặc podcast có thể giữ outline, segment, transcript, prompt và response.
+
+Nếu không quản trị vòng đời state, hệ thống có thể tốn RAM, log quá dài, hoặc vô tình lưu dữ liệu nhạy cảm nhiều lần trong trace.
+
+### 5.3. Hướng bổ sung
+
+Trước khi vận hành rộng, nên thêm chính sách state lifecycle:
+
+| Chính sách | Mục tiêu |
+| --- | --- |
+| State pruning | Xóa intermediate field sau khi node kế tiếp đã dùng xong. |
+| State summarization | Thay full text bằng summary/ID khi không cần giữ nguyên văn. |
+| Max branch count | Giới hạn số search branches trong Ask Graph. |
+| Trace minimization | Lưu trace đủ audit nhưng không sao chép toàn bộ prompt/context nếu không cần. |
+| Sensitive field filter | Không ghi secrets hoặc nội dung đã bị privacy scan cảnh báo vào log/trace. |
+
+## 6. Parser fallback và self-correction
+
+### 6.1. Hiện trạng
+
+Một số workflow yêu cầu LLM sinh JSON hoặc cấu trúc Pydantic. Ví dụ `ask.py` dùng `PydanticOutputParser` để đọc chiến lược tìm kiếm. `api/podcast_service.py` có helper `parse_llm_json` để parse JSON từ output LLM.
+
+Khi model local sinh JSON lỗi, code có bắt lỗi và phân loại lỗi ở một số điểm, nhưng chưa có một node tự sửa lỗi thống nhất cho toàn hệ thống.
+
+### 6.2. Vì sao local LLM dễ sai schema
+
+Model nhỏ chạy local thường gặp các lỗi:
+
+- thêm giải thích trước/sau JSON;
+- thiếu dấu ngoặc hoặc dấu phẩy;
+- dùng key khác schema;
+- sinh danh sách quá dài;
+- nhầm kiểu dữ liệu, ví dụ số thành chuỗi.
+
+### 6.3. Thiết kế fallback nên bổ sung
+
+Nên thêm chuỗi xử lý theo thứ tự:
+
+1. **Parse lần 1:** dùng parser/schema chính.
+2. **JSON repair nhẹ:** cắt phần ngoài JSON, sửa trailing comma nếu an toàn.
+3. **Self-correction prompt:** gửi lỗi parser + schema + output cũ cho model, yêu cầu trả lại JSON thuần.
+4. **Fallback deterministic:** nếu vẫn lỗi, dùng chiến lược mặc định, ví dụ một search query bằng chính câu hỏi gốc.
+5. **Ghi metric:** lưu tỷ lệ schema compliance để đánh giá model local nào phù hợp.
+
+Điều này đặc biệt quan trọng cho Ask Graph, podcast outline, recipe có cấu trúc và bất kỳ workflow nào cần output máy đọc được.
+
+## 7. Citation và trace metadata
+
+### 7.1. Citation trong hỏi đáp
+
+Ask/chat prompt yêu cầu model đưa citation tag như `[source:...]` hoặc `[note:...]`. Backend có logic trích xuất citation từ câu trả lời để frontend hiển thị. Tuy nhiên, cần phân biệt:
+
+- **đã có:** prompt yêu cầu citation và regex extraction;
+- **chưa hoàn chỉnh:** hậu kiểm bắt buộc để loại citation không nằm trong context cấp cho model.
+
+Hạng mục cần bổ sung là `allowed_context_ids` và validator ở backend trước khi trả kết quả cho client.
+
+### 7.2. Trace trong recipe/digest
+
+Personal Agent Graph lưu output thành note và ghi metadata như recipe, context pack, provider mode, input IDs và output note. Daily Digest cũng ghi log trạng thái. Đây là điểm mạnh của hệ thống vì giúp người dùng truy vết “AI đã dùng dữ liệu nào để sinh ra nội dung này”.
+
+## 8. Rủi ro vận hành với nhiều tác vụ đồng thời
+
+Các workflow có thể cùng gọi Ollama: ask, chat, recipe, digest, podcast, embedding. Nếu thiếu hàng đợi, nhiều request đồng thời có thể làm máy local hết tài nguyên.
+
+Thiết kế nên bổ sung:
+
+- hàng đợi suy luận chung;
+- giới hạn một generation nặng tại một thời điểm trên máy yếu;
+- trạng thái job bền vững trong DB;
+- timeout và cancel;
+- UI báo đang chờ tài nguyên thay vì chỉ spinning.
+
+## 9. Kết luận
+
+Luồng mô hình AI của My Notebook đã có khung xương tốt: LangGraph tách bước rõ ràng, model manager ưu tiên local, context builder có token budget và trace metadata giúp kiểm toán. Phần cần hoàn thiện để đạt độ ổn định sản phẩm là quản lý state dài hạn, parser fallback/self-correction, hậu kiểm citation và hàng đợi tài nguyên cho local LLM.

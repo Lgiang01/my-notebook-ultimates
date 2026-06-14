@@ -2,6 +2,15 @@
 
 ## 2026-06-14
 
+- Viết lại các tài liệu luận văn theo hướng phản biện kỹ thuật và phân biệt rõ hiện trạng triển khai với lộ trình cần bổ sung:
+  - `docs/thesis/project-overview.md` và `docs/thesis/architecture.md`: Bổ sung phân tích nút thắt tài nguyên local, tranh chấp RAM/VRAM giữa SurrealDB và Ollama, nhu cầu hàng đợi suy luận và giới hạn concurrency cho tác vụ AI.
+  - `docs/thesis/data-pipeline.md` và `docs/thesis/modules/rag-retrieval-citation.md`: Chỉnh lại mô tả ingestion/RAG theo code hiện tại; bổ sung thiết kế token-aware chunking, metadata trang/timestamp cho sách, video, YouTube/audio và yêu cầu hậu kiểm citation.
+  - `docs/thesis/model-workflow.md` và `docs/thesis/modules/agentic-workflows.md`: Bổ sung quản lý vòng đời state, state pruning, parser fallback/self-correction cho local LLM; sửa mô tả Ask Graph từ ReAct loop sang plan-search-synthesize.
+  - `docs/thesis/modules/evidence-workspace.md`: Bổ sung phân tích Polling HTTP 1 giây so với WebSocket/SSE trong bối cảnh localhost.
+  - `docs/thesis/modules/daily-digest.md`: Điều chỉnh ngôn ngữ trạng thái E2E và bảo mật để tránh khẳng định tuyệt đối khi chưa có bộ đánh giá định lượng.
+  - `docs/thesis/privacy-security.md`: Làm rõ Fernet dùng IV ngẫu nhiên nên cùng plaintext vẫn sinh ciphertext khác nhau; chỉnh lại diễn giải `compare_digest` và regex scanner cho chính xác hơn.
+  - `docs/thesis/experiments.md`: Viết lại thành chương Đánh giá hệ thống với golden dataset 30-50 câu hỏi, kịch bản kháng ảo giác, độ chính xác citation và chỉ số hiệu năng local.
+
 - Bổ sung tài liệu luận văn cho hai mảng còn thiếu:
   - `docs/thesis/modules/rag-retrieval-citation.md`: Đặc tả RAG backend gồm notebook chat/ask API, Ask Graph, vector search, ContextBuilder, citation handling và các hạn chế hybrid retrieval hiện tại.
   - `docs/thesis/modules/agentic-workflows.md`: Đặc tả các workflow LangGraph gồm Source Graph, Transformation Graph, Personal Agent Graph, Ask Graph, Chat/Source Chat Graph, model discovery/provisioning và ranh giới bảo mật local-first.
@@ -50,5 +59,3 @@
     * `tests/api/test_notebooks.py`: Bổ sung các test case bao phủ exception mapping `NotFoundError` sang HTTP 404 cho tất cả các endpoint chi tiết. Chạy thành công toàn bộ 80 unit tests ở backend.
     * Khắc phục lỗi di cư cơ sở dữ liệu trên SurrealDB: Sửa đổi `my_notebook/database/async_migrate.py` để chạy trực tiếp SQL DDL (DEFINE TABLE/INDEX) độc lập với transaction ghi nhận version, ngăn chặn triệt để lỗi `failed transaction` do SurrealDB không hỗ trợ DDL trong khối transaction block.
     * Khắc phục lỗi HTTP 422 và 404 trên UI: Cập nhật `frontend/src/lib/api/privacy.ts` truyền đầy đủ payload `provider_mode`/`text` và chỉnh sửa `frontend/src/components/PrivacyIndicator.tsx` gọi đúng cổng backend API config (`${getApiBaseUrl()}/api/config`), loại bỏ hoàn toàn các lỗi console trên trình duyệt khi tải trang.
-
-

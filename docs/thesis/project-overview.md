@@ -1,88 +1,125 @@
-# Tổng Quan Dự Án My Notebook (Project Overview)
+# Tổng quan dự án My Notebook
 
-## 1. Đề tài và Bài toán cần giải quyết
+## 1. Bối cảnh và bài toán
 
-### 1.1. Bối cảnh đề tài
-Trong kỷ nguyên trí tuệ nhân tạo (AI), việc khai thác các mô hình ngôn ngữ lớn (LLM) để xây dựng hệ thống quản lý tri thức cá nhân ngày càng trở nên phổ biến. Tuy nhiên, các giải pháp AI Personal Knowledge Assistant hiện đại (ví dụ: NotebookLM, ChatGPT Plus, Claude Projects) hầu hết đều dựa trên kiến trúc điện toán đám mây (Cloud-first). Điều này đặt ra những thách thức nghiêm trọng về mặt an toàn thông tin và quyền riêng tư đối với các tài liệu nội bộ, thông tin cá nhân và dữ liệu nhạy cảm của doanh nghiệp.
+**My Notebook** là hệ thống quản lý tri thức cá nhân theo hướng **local-first**: dữ liệu, chỉ mục tìm kiếm và mô hình AI mặc định chạy trên máy của người dùng. Mục tiêu của dự án là tạo một trải nghiệm tương tự NotebookLM cho tài liệu cá nhân nhưng giảm tối đa rủi ro đưa dữ liệu riêng tư lên dịch vụ đám mây.
 
-**My Notebook** được định vị là một **AI Personal Knowledge Cockpit** (Buồng lái tri thức cá nhân tích hợp AI) hoạt động với triết lý ưu tiên cục bộ (Local-first by design). Dự án kế thừa giao diện và trải nghiệm làm việc trực quan tương tự như NotebookLM nhưng tối ưu hóa hoàn toàn cho việc bảo mật dữ liệu riêng tư ở mức tối đa bằng cách xử lý tất cả các luồng dữ liệu ngay trên hạ tầng cục bộ của người dùng.
+Bài toán chính của hệ thống gồm bốn nhóm:
 
-### 1.2. Bài toán cần giải quyết
-Dự án tập trung giải quyết các bài toán kỹ thuật và bảo mật then chốt sau:
-- **Rò rỉ dữ liệu nhạy cảm lên Cloud AI:** Ngăn chặn việc vô tình gửi thông tin định danh, khóa bí mật (API keys), mật khẩu, hoặc thông tin cá nhân (PII) ra Internet trong quá trình truy vấn AI.
-- **Tính độc lập và hoạt động ngoại tuyến (Offline Availability):** Đảm bảo hệ thống quản lý tri thức vẫn hoạt động ổn định và có khả năng trả lời các câu hỏi dựa trên tài liệu ngay cả khi ngắt kết nối Internet hoàn toàn.
-- **Kiểm soát quyền sở hữu dữ liệu (Data Ownership):** Người dùng có toàn quyền kiểm soát cơ sở dữ liệu vật lý và các tệp đính kèm mà không chịu sự can thiệp từ các nhà cung cấp dịch vụ đám mây bên thứ ba.
-- **Xác thực và phân quyền truy cập cục bộ:** Thiết lập các chốt chặn an toàn cho các kết nối từ bên ngoài (ví dụ như tiện ích thu thập dữ liệu web - Web Clipper) vào cơ sở dữ liệu cá nhân mà không tạo ra các lỗ hổng bảo mật mạng.
+1. **Thu nhận tri thức cá nhân:** nạp tài liệu từ file, văn bản, URL hoặc Web Clipper vào một không gian làm việc có cấu trúc.
+2. **Tìm kiếm và hỏi đáp theo chứng cứ:** cho phép người dùng hỏi trên các tài liệu đã nạp, ưu tiên câu trả lời có nguồn dẫn.
+3. **Tự động hóa xử lý nội dung:** chạy các công thức AI như tóm tắt, trích xuất insight, tạo digest hoặc biến đổi nội dung.
+4. **Bảo vệ quyền riêng tư:** giữ dữ liệu trong máy cục bộ, quét thông tin nhạy cảm và chặn đường thoát dữ liệu không mong muốn.
 
----
+Triết lý thiết kế không phải là thay thế hoàn toàn các hệ thống cloud AI mạnh hơn, mà là cung cấp một lựa chọn thực dụng cho dữ liệu cá nhân, tài liệu nội bộ, ghi chú học tập và các kho tri thức mà người dùng không muốn gửi ra ngoài.
 
-## 2. Triết lý Local-First by Default
+## 2. Phạm vi hệ thống
 
-Hệ thống My Notebook được thiết kế xoay quanh triết lý **Local-first by Default** (Mặc định ưu tiên cục bộ) với ba nguyên tắc cốt lõi:
+Mã nguồn được chia thành các vùng chức năng chính:
+
+| Vùng mã nguồn | Vai trò |
+| --- | --- |
+| `frontend/` | Giao diện Next.js/React cho dashboard, notebook workspace, studio, settings và các thao tác người dùng. |
+| `api/` | FastAPI gateway, router nghiệp vụ, dịch vụ inbox, notebook, context pack, recipe, privacy, export, digest và podcast. |
+| `my_notebook/domain/` | Các thực thể nghiệp vụ như `Notebook`, `Source`, `Note`, `ContextPack`, `RecipeRun`, `Credential`. |
+| `my_notebook/database/` | Kết nối SurrealDB, migration SurrealQL, function tìm kiếm vector/toàn văn bản và quản lý schema. |
+| `my_notebook/graphs/` | Các đồ thị LangGraph cho ingestion, hỏi đáp, chat nguồn, transformation và personal agent workflow. |
+| `my_notebook/ai/` | Phát hiện, quản lý và cấp phát mô hình local qua Ollama hoặc endpoint OpenAI-compatible nội bộ. |
+| `my_notebook/utils/` | Tiện ích bảo mật, mã hóa, đếm token, xây context, xử lý privacy scan và lỗi. |
+| `prompts/` | Prompt template tách khỏi code để điều chỉnh hành vi AI theo từng workflow. |
+| `docs/thesis/` | Bộ tài liệu phục vụ luận văn, mô tả thiết kế, trạng thái triển khai và kế hoạch đánh giá. |
+
+## 3. Nguyên tắc local-first
+
+Hệ thống vận hành theo ba nguyên tắc:
 
 ```mermaid
-graph TD
-    A[Triết lý Local-First] --> B[Lưu trữ Cục bộ - Local Storage]
-    A --> C[Xử lý AI Cục bộ - Local LLM Engine]
-    A --> D[Chốt chặn Biên giới - Boundary Protection]
-    
-    B --> B1[SurrealDB cục bộ]
-    B --> B2[Tệp tin vật lý lưu trữ tại data/]
-    
-    C --> C1[Ollama LLM Engine]
-    C --> C2[Local Embedding Models]
-    
-    D --> D1[Khóa cứng allow_external_providers = False]
-    D --> D2[Ràng buộc API_HOST = 127.0.0.1]
+flowchart TD
+    A[Local-first by default] --> B[Lưu trữ cục bộ]
+    A --> C[Suy luận AI cục bộ]
+    A --> D[Kiểm soát biên dữ liệu]
+    B --> B1[SurrealDB]
+    B --> B2[Thư mục data/]
+    C --> C1[Ollama]
+    C --> C2[Embedding model local]
+    D --> D1[allow_external_providers = False]
+    D --> D2[Privacy scan]
+    D --> D3[Safe export]
 ```
 
-1. **Lưu trữ cục bộ tuyệt đối (Local Storage):** Toàn bộ dữ liệu ghi chú (Notes), tài liệu nguồn (Sources), thông tin cấu hình và dấu vết thực thi của AI (AI Trace) đều được lưu trữ trong cơ sở dữ liệu **SurrealDB** chạy cục bộ dưới dạng container Docker hoặc tiến trình nội bộ. Thư mục dữ liệu lưu trữ vật lý nằm hoàn toàn trong tầm kiểm soát của người dùng (`./data/`).
-2. **Xử lý AI cục bộ (Local Processing):** Mặc định sử dụng **Ollama** (`http://localhost:11434`) để vận hành các mô hình ngôn ngữ lớn cục bộ (như Llama 3, Qwen, Phi-3) và các mô hình trích xuất vector đặc trưng (Embedding). Dữ liệu văn bản từ tài liệu nguồn không bao giờ được gửi lên các dịch vụ đám mây trừ khi người dùng chủ động cấu hình vượt qua các rào cản bảo mật nghiêm ngặt.
-3. **Chốt chặn biên giới dữ liệu (Boundary Protection):** Hệ thống tích hợp sẵn bộ kiểm soát kết nối ngoại biên, tự động khóa các nhà cung cấp bên thứ ba và quét lọc thông tin nhạy cảm trước khi nạp vào bộ nhớ ngữ cảnh (Context Pack) cung cấp cho AI.
+1. **Dữ liệu nằm trong máy người dùng:** tài liệu nguồn, ghi chú, vector embedding, trace recipe và credential được lưu trong SurrealDB hoặc thư mục dữ liệu cục bộ.
+2. **Mô hình mặc định là local:** Ollama là đường chạy chính cho LLM và embedding. Provider bên ngoài bị chặn ở tầng cấu hình nếu không được chủ động mở rộng.
+3. **Dữ liệu nhạy cảm được kiểm soát ở biên:** hệ thống có middleware xác thực, privacy scanner, mã hóa credential và quy trình export có bước làm sạch dữ liệu.
 
----
+## 4. Trạng thái triển khai hiện tại
 
-## 3. Phạm vi Dự án (Project Scope)
+Bảng dưới đây phân biệt giữa phần đã có trong code, phần mới ở mức thử nghiệm và phần cần bổ sung trước khi vận hành rộng.
 
-Mã nguồn của hệ thống My Notebook được tổ chức thành các phân vùng chức năng rõ ràng, phản ánh đầy đủ kiến trúc của một hệ thống Cockpit tri thức chuyên nghiệp:
+| Nhóm chức năng | Trạng thái | Ghi chú |
+| --- | --- | --- |
+| FastAPI backend, CORS, middleware xác thực | Đã triển khai | Các router chính nằm trong `api/`; xác thực bearer/password và clipper token được kiểm soát ở middleware. |
+| SurrealDB schema và migration | Đã triển khai | Có migration cho notebook, source, note, embedding, search function, credential, digest và podcast metadata. |
+| Frontend dashboard và notebook workspace | Đã triển khai | Giao diện ba cột hỗ trợ xem nguồn/ghi chú, chat, tạo context pack, chạy recipe và export. |
+| Privacy scan và safe export | Đã triển khai | Có regex scanner, redaction và chặn xuất dữ liệu nhạy cảm theo cấu hình. |
+| Mã hóa credential | Đã triển khai | Dùng Fernet qua `MY_NOTEBOOK_ENCRYPTION_KEY`; hệ thống chặn khóa mặc định yếu. |
+| Ingestion văn bản và URL | Đã triển khai một phần | Luồng `source_graph` và `content-core` đã xử lý nội dung văn bản; chất lượng phụ thuộc parser và cấu hình nguồn đầu vào. |
+| Embedding và vector search | Đã triển khai một phần | Schema `source_embedding` và function `fn::vector_search` đã có; pipeline embedding cần được kiểm tra với model local và worker thực tế trước khi công bố. |
+| RAG/citation | Đã triển khai một phần | API ask/chat đã dùng context được chọn hoặc vector search; citation hiện dựa trên prompt và regex extraction, chưa có hậu kiểm bắt buộc cho mọi ID. |
+| Recipe/Personal Agent | Đã triển khai một phần | Có LangGraph workflow, context pack, trace metadata và note đầu ra; cần bổ sung hàng đợi tài nguyên và đánh giá ổn định với nhiều recipe đồng thời. |
+| Daily Digest | Đã triển khai một phần | Có service tạo digest local-first và ghi log; cần benchmark thực tế về chất lượng và thời gian chạy. |
+| Podcast/Audio overview | Thử nghiệm | Có bảng dữ liệu và workflow tạo nội dung podcast; file âm thanh hiện vẫn cần được kiểm tra/tích hợp TTS hoàn chỉnh trước khi mô tả như tính năng production. |
+| Đánh giá thực nghiệm | Chưa hoàn tất | Cần bộ golden dataset 30-50 câu hỏi và đo các chỉ số retrieval, citation, hallucination, ingestion, latency, tokens/second. |
 
-### 3.1. Phân vùng Backend (`api/` & `my_notebook/`)
-Chạy trên nền tảng **FastAPI (Python)**, chịu trách nhiệm xử lý logic nghiệp vụ, quản lý dữ liệu và tích hợp bảo mật:
-- **`api/main.py`:** Khởi tạo ứng dụng FastAPI, cấu hình CORS Middleware kiểm soát nguồn gốc chéo, tích hợp các Middleware xác thực mật khẩu bảo vệ toàn diện các endpoint.
-- **`api/auth.py`:** Định nghĩa lớp `PasswordAuthMiddleware` thực hiện xác thực người dùng thông qua mã hóa và so sánh an toàn (`compare_digest`), bảo vệ các cổng kết nối dữ liệu.
-- **`api/export_service.py` & `api/privacy_service.py`:** Triển khai dịch vụ xuất dữ liệu an toàn và bộ lọc kiểm duyệt quyền riêng tư.
-- **`my_notebook/config.py`:** Quản lý toàn bộ cấu hình hệ thống từ biến môi trường, khóa cứng các tính năng kết nối ngoài.
-- **`my_notebook/domain/`:** Định nghĩa các thực thể nghiệp vụ cốt lõi như `Notebook`, `Note`, `Source`, `ContextPack`, `Credential`, `PrivacyReport`.
-- **`my_notebook/database/`:** Tương tác với SurrealDB, thực hiện di cư dữ liệu (migrations) thông qua SurrealQL.
-- **`my_notebook/graphs/`:** Xây dựng các tác vụ Agentic AI dựa trên **LangGraph** (bao gồm luồng trả lời `ask.py`, trò chuyện tổng quát `chat.py`, và tương tác với tài liệu nguồn `source_chat.py`).
-- **`my_notebook/ai/`:** Quản lý việc định danh và cung cấp mô hình AI (Ollama).
-- **`my_notebook/utils/`:** Các công cụ tiện ích quan trọng hỗ trợ bảo mật như mã hóa thực thể (`encryption.py`), quét chuỗi nhạy cảm (`privacy_scan.py`), xử lý thẻ token văn bản (`token_utils.py`).
+## 5. Phân tích nút thắt tài nguyên cục bộ
 
-### 3.2. Phân vùng Frontend (`frontend/`)
-Xây dựng trên nền tảng **Next.js (React/TypeScript)**, cung cấp giao diện "Buồng lái" trực quan:
-- Quản lý và trực quan hóa tài liệu nguồn (PDF, TXT, Web Clipper URL).
-- Giao diện chat tương tác với trợ lý AI dựa trên ngữ cảnh đã chọn (Context Packs).
-- Công cụ cấu hình và tự động hóa quy trình xử lý nội dung (Recipes).
-- Bảng điều khiển bảo mật hiển thị báo cáo quét quyền riêng tư (Privacy Scan Report) và giao diện trích xuất dữ liệu an toàn (Safe Export).
+Điểm khác biệt lớn nhất giữa hệ thống local-first và hệ thống cloud-first là toàn bộ chi phí tính toán dồn vào máy người dùng. Vì vậy, vận hành sản phẩm không chỉ là chạy được API và giao diện, mà còn phải kiểm soát **RAM, VRAM, CPU, IO ổ đĩa và số tiến trình suy luận AI**.
 
-### 3.3. Phân vùng Prompts (`prompts/`)
-Nơi lưu trữ các mẫu chỉ thị (Prompt Templates) viết bằng cú pháp Jinja2, giúp chuẩn hóa các hành vi của AI Agent đối với dữ liệu cục bộ mà không cần can thiệp trực tiếp vào mã nguồn logic.
+### 5.1. Tranh chấp RAM/VRAM giữa SurrealDB và Ollama
 
----
+SurrealDB cần RAM cho kết nối, cache, dữ liệu tài liệu, index BM25 và mảng embedding. Ollama cần RAM/VRAM để nạp trọng số mô hình, giữ KV cache và xử lý context window. Khi người dùng vừa ingest tài liệu lớn vừa chạy recipe hoặc hỏi đáp, hai nhóm tiến trình này có thể cạnh tranh tài nguyên.
 
-## 4. Trạng thái Triển khai Thực tế (Implementation Status)
+Rủi ro thực tế:
 
-Dưới đây là bảng tổng hợp trạng thái các thành phần chức năng phục vụ báo cáo luận văn tốt nghiệp của hệ thống:
+- **OOM RAM:** máy thiếu bộ nhớ khi SurrealDB giữ nhiều dữ liệu/index và Ollama nạp model lớn.
+- **OOM VRAM:** model chạy GPU vượt dung lượng VRAM, đặc biệt khi context dài hoặc nhiều request cùng lúc.
+- **Độ trễ tăng mạnh:** CPU bị chia sẻ giữa extraction, embedding và generation.
+- **Swap/IO nghẽn:** hệ điều hành chuyển sang swap, khiến toàn bộ UI có cảm giác treo.
 
-| STT | Thành phần / Tính năng | Trạng thái thực tế | Ghi chú kỹ thuật |
-|:---:|:---|:---:|:---|
-| 1 | **Lưu trữ Cơ sở dữ liệu** | **Đã triển khai** | Sử dụng SurrealDB và các file di cư SurrealQL (`my_notebook/database/`). |
-| 2 | **Tác nhân AI Agent cục bộ** | **Đã triển khai** | Vận hành thông qua LangGraph (`my_notebook/graphs/`) kết hợp với Ollama. |
-| 3 | **Khóa cứng Nhà cung cấp ngoài** | **Đã triển khai** | Thuộc tính `allow_external_providers = False` được thiết lập tĩnh trong `config.py`. |
-| 4 | **Bộ quét và Che mờ Secrets** | **Đã triển khai** | Quét 12 loại chữ ký nhạy cảm và gán biến trong `my_notebook/utils/privacy_scan.py`. |
-| 5 | **Bảo mật CORS Middleware** | **Đã triển khai** | Tự động tắt `allow_credentials` khi sử dụng nguồn gốc đại diện `*` trong `api/main.py`. |
-| 6 | **Xác thực Clipper Token** | **Đã triển khai** | Hỗ trợ Token 32-byte ngẫu nhiên và so sánh an toàn `compare_digest` trong `api/auth.py`. |
-| 7 | **Xuất Dữ liệu An toàn (Safe Export)** | **Đã triển khai** | Scrub Metadata bắt buộc và khóa cứng trên giao diện React (`ExportScanner.tsx`). |
-| 8 | **Mã hóa khóa API trong DB** | **Đã triển khai** | Mã hóa đối xứng Fernet (AES-128-CBC + HMAC-SHA256) trong `encryption.py`. |
-| 9 | **Xử lý hội thoại nâng cao (Recipes)** | **Thử nghiệm** | Các quy trình tự động hóa phân tích văn bản chuyên sâu đang được tối ưu hóa. |
-| 10 | **Tạo và chuyển đổi dạng Podcast** | **Thử nghiệm** | Tạo sinh hội thoại âm thanh từ tài liệu nguồn thông qua mô hình chuyển văn bản thành giọng nói. |
+Vì vậy, tài liệu vận hành cần ghi rõ cấu hình tối thiểu và cấu hình khuyến nghị theo model:
+
+| Cấu hình | Mục tiêu |
+| --- | --- |
+| 16 GB RAM, không GPU rời | Chạy thử, tài liệu nhỏ, model nhỏ, không chạy nhiều tác vụ song song. |
+| 32 GB RAM, GPU 8-12 GB VRAM | Vận hành cá nhân ổn định hơn với model 7B/8B và embedding local. |
+| 64 GB RAM, GPU 16 GB+ VRAM | Phù hợp ingest nhiều tài liệu, context dài và chạy recipe định kỳ. |
+
+### 5.2. Nhu cầu hàng đợi suy luận tuần tự
+
+Code hiện tại có các workflow bất đồng bộ và frontend có thể gửi nhiều thao tác gần nhau: ask, chat, recipe, digest, podcast hoặc embedding job. Tuy nhiên, với local LLM, “đồng thời” không phải lúc nào cũng tốt. Hai request LLM song song có thể làm giảm tokens/second hoặc gây hết VRAM.
+
+Trước khi công bố cho người dùng non-tech, nên bổ sung một tầng điều phối tài nguyên:
+
+1. **Global inference queue:** mọi tác vụ gọi LLM đi qua một hàng đợi chung.
+2. **Semaphore theo loại model:** ví dụ chỉ cho phép 1 request generation và 1 request embedding chạy cùng lúc trên máy yếu.
+3. **Ưu tiên tác vụ tương tác:** câu hỏi chat của người dùng được ưu tiên hơn recipe nền hoặc batch embedding.
+4. **Timeout và cancel:** tác vụ lâu quá ngưỡng phải có trạng thái thất bại rõ ràng, không để frontend polling vô hạn.
+5. **Cảnh báo tài nguyên:** UI hiển thị “đang có tác vụ AI chạy” thay vì cho người dùng bấm liên tục.
+
+### 5.3. Khóa tài nguyên và trạng thái chạy
+
+Hệ thống đã có `asyncio.Lock` để bảo vệ kết nối SurrealDB trong backend. Đây là khóa kết nối cơ sở dữ liệu, không phải khóa suy luận mô hình. Vì vậy vẫn cần một cơ chế riêng cho các tác vụ AI:
+
+- khóa hoặc semaphore cho Ollama generation;
+- hàng đợi embedding khi ingest nhiều nguồn;
+- trạng thái job bền vững trong DB để khôi phục sau khi backend restart;
+- giới hạn kích thước context trước khi gọi mô hình.
+
+Các điểm này nên được xem là hạng mục hardening trước khi phát hành bản dùng rộng rãi.
+
+## 6. Kết luận phạm vi luận văn
+
+My Notebook đã có nền tảng local-first rõ ràng: backend, frontend, lưu trữ, workflow AI, privacy gate và workspace chứng cứ. Phần cần nhấn mạnh trong luận văn là hệ thống đã chứng minh được kiến trúc khả thi cho AI knowledge cockpit chạy cục bộ, đồng thời vẫn cần hoàn thiện ba lớp trước khi công bố như sản phẩm đại trà:
+
+1. **Đánh giá định lượng:** đo chất lượng RAG, citation, hallucination và hiệu năng local.
+2. **Điều phối tài nguyên:** hàng đợi AI, giới hạn concurrency và cảnh báo OOM.
+3. **Đóng gói vận hành:** installer hoặc Docker Compose/desktop launcher để người dùng non-tech không phải chạy nhiều lệnh thủ công.
