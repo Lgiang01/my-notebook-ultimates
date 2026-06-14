@@ -1,0 +1,6 @@
+-- Migration 17: Create digest_log table
+
+DEFINE TABLE digest_log SCHEMAFULL;
+DEFINE FIELD created ON digest_log TYPE option<datetime> DEFAULT time::now();
+DEFINE FIELD note_id ON digest_log TYPE option<string>;
+DEFINE FIELD tokens_used ON digest_log TYPE option<int> DEFAULT 0;

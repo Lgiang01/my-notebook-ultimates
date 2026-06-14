@@ -34,14 +34,33 @@ pnpm-debug.log*
 /uploads/
 /exports/
 /generated/
+/data/
 
 # IDE / OS
 .DS_Store
 .idea/
 .vscode/
 
-# Tool indexes and local config
+# Tool indexes and Claude Code config
 .codegraph/
 .code-review-graph/
-.claude/
-CLAUDE.md
+
+# Share project Claude workflow docs, commands, agents, and project permissions.
+# Keep local settings and generated/local memory private.
+.claude/*
+!.claude/
+!.claude/README.md
+!.claude/settings.json
+!.claude/commands/
+!.claude/commands/**
+!.claude/agents/
+!.claude/agents/**
+!.claude/evals/
+!.claude/evals/**
+!.claude/checklists/
+!.claude/checklists/**
+!.claude/templates/
+!.claude/templates/**
+.claude/settings.local.json
+.claude/memory/
+.claude/.cache/

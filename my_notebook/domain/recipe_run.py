@@ -1,12 +1,14 @@
-from dataclasses import dataclass, field
+from typing import ClassVar, List, Optional
+from pydantic import Field
+from my_notebook.domain.base import ObjectModel
 
 
-@dataclass(frozen=True)
-class RecipeRun:
-    run_id: str
+class RecipeRun(ObjectModel):
+    table_name: ClassVar[str] = "recipe_run"
+    run_id: Optional[str] = None
     recipe_id: str
-    input_ids: list[str] = field(default_factory=list)
+    input_ids: List[str] = Field(default_factory=list)
     model_id: str = "local-chat-model"
     provider_mode: str = "local"
     prompt_version: str = "v1"
-    output_note_id: str | None = None
+    output_note_id: Optional[str] = None

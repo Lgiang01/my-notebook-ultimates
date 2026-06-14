@@ -1,0 +1,14 @@
+-- Migration 18: Add trace metadata for Daily Digest notes and failure logs
+
+DEFINE FIELD IF NOT EXISTS origin ON TABLE note TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS linked_source_ids ON TABLE note TYPE array DEFAULT [];
+DEFINE FIELD IF NOT EXISTS linked_source_ids.* ON TABLE note TYPE string;
+DEFINE FIELD IF NOT EXISTS linked_recipe_run_id ON TABLE note TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS created_by_model ON TABLE note TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS privacy_mode ON TABLE note TYPE option<string>;
+DEFINE INDEX IF NOT EXISTS idx_note_origin ON TABLE note COLUMNS origin;
+
+DEFINE FIELD IF NOT EXISTS status ON TABLE digest_log TYPE string DEFAULT "success";
+DEFINE FIELD IF NOT EXISTS error_type ON TABLE digest_log TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS error_message ON TABLE digest_log TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS provider_mode ON TABLE digest_log TYPE option<string>;

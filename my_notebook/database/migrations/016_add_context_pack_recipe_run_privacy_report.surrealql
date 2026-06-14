@@ -1,0 +1,42 @@
+-- Migration 16: Create context_pack, recipe_run, and privacy_report tables
+
+-- Context Pack
+DEFINE TABLE context_pack SCHEMAFULL;
+DEFINE FIELD name ON context_pack TYPE string;
+DEFINE FIELD selected_sources ON context_pack TYPE array DEFAULT [];
+DEFINE FIELD selected_sources.* ON context_pack TYPE string;
+DEFINE FIELD selected_notes ON context_pack TYPE array DEFAULT [];
+DEFINE FIELD selected_notes.* ON context_pack TYPE string;
+DEFINE FIELD max_tokens ON context_pack TYPE int DEFAULT 12000;
+DEFINE FIELD provider_allowed_modes ON context_pack TYPE array DEFAULT ["local", "private-lan"];
+DEFINE FIELD provider_allowed_modes.* ON context_pack TYPE string;
+DEFINE FIELD created ON context_pack TYPE option<datetime> DEFAULT time::now();
+DEFINE FIELD updated ON context_pack TYPE option<datetime> DEFAULT time::now();
+
+-- Recipe Run
+DEFINE TABLE recipe_run SCHEMAFULL;
+DEFINE FIELD run_id ON recipe_run TYPE option<string>;
+DEFINE FIELD recipe_id ON recipe_run TYPE string;
+DEFINE FIELD input_ids ON recipe_run TYPE array DEFAULT [];
+DEFINE FIELD input_ids.* ON recipe_run TYPE string;
+DEFINE FIELD model_id ON recipe_run TYPE string DEFAULT "local-chat-model";
+DEFINE FIELD provider_mode ON recipe_run TYPE string DEFAULT "local";
+DEFINE FIELD prompt_version ON recipe_run TYPE string DEFAULT "v1";
+DEFINE FIELD output_note_id ON recipe_run TYPE option<string>;
+DEFINE FIELD created ON recipe_run TYPE option<datetime> DEFAULT time::now();
+DEFINE FIELD updated ON recipe_run TYPE option<datetime> DEFAULT time::now();
+
+-- Privacy Report
+DEFINE TABLE privacy_report SCHEMAFULL;
+DEFINE FIELD action_id ON privacy_report TYPE option<string>;
+DEFINE FIELD provider_mode ON privacy_report TYPE string;
+DEFINE FIELD destination ON privacy_report TYPE string;
+DEFINE FIELD context_items ON privacy_report TYPE array DEFAULT [];
+DEFINE FIELD context_items.* ON privacy_report TYPE string;
+DEFINE FIELD secret_scan_status ON privacy_report TYPE string DEFAULT "PASS";
+DEFINE FIELD citation_status ON privacy_report TYPE string DEFAULT "PASS";
+DEFINE FIELD export_allowed ON privacy_report TYPE bool DEFAULT true;
+DEFINE FIELD warnings ON privacy_report TYPE array DEFAULT [];
+DEFINE FIELD warnings.* ON privacy_report TYPE string;
+DEFINE FIELD created ON privacy_report TYPE option<datetime> DEFAULT time::now();
+DEFINE FIELD updated ON privacy_report TYPE option<datetime> DEFAULT time::now();
