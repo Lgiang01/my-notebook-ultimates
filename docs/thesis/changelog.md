@@ -1,5 +1,12 @@
 # Thesis Documentation Changelog
 
+## 2026-06-14
+
+- Bổ sung tài liệu luận văn cho hai mảng còn thiếu:
+  - `docs/thesis/modules/rag-retrieval-citation.md`: Đặc tả RAG backend gồm notebook chat/ask API, Ask Graph, vector search, ContextBuilder, citation handling và các hạn chế hybrid retrieval hiện tại.
+  - `docs/thesis/modules/agentic-workflows.md`: Đặc tả các workflow LangGraph gồm Source Graph, Transformation Graph, Personal Agent Graph, Ask Graph, Chat/Source Chat Graph, model discovery/provisioning và ranh giới bảo mật local-first.
+- Cập nhật `docs/thesis/README.md` và `docs/thesis/modules/README.md` để đưa hai tài liệu mới vào chỉ mục module.
+
 ## 2026-06-13
 
 - Cập nhật toàn diện tài liệu luận văn tốt nghiệp bằng Tiếng Việt 100%, bám sát thiết kế cục bộ (100% Local AI) và các sửa đổi an toàn đợt 2:
@@ -43,6 +50,5 @@
     * `tests/api/test_notebooks.py`: Bổ sung các test case bao phủ exception mapping `NotFoundError` sang HTTP 404 cho tất cả các endpoint chi tiết. Chạy thành công toàn bộ 80 unit tests ở backend.
     * Khắc phục lỗi di cư cơ sở dữ liệu trên SurrealDB: Sửa đổi `my_notebook/database/async_migrate.py` để chạy trực tiếp SQL DDL (DEFINE TABLE/INDEX) độc lập với transaction ghi nhận version, ngăn chặn triệt để lỗi `failed transaction` do SurrealDB không hỗ trợ DDL trong khối transaction block.
     * Khắc phục lỗi HTTP 422 và 404 trên UI: Cập nhật `frontend/src/lib/api/privacy.ts` truyền đầy đủ payload `provider_mode`/`text` và chỉnh sửa `frontend/src/components/PrivacyIndicator.tsx` gọi đúng cổng backend API config (`${getApiBaseUrl()}/api/config`), loại bỏ hoàn toàn các lỗi console trên trình duyệt khi tải trang.
-
 
 
