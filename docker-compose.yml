@@ -1,6 +1,7 @@
 services:
   surrealdb:
     image: surrealdb/surrealdb:v2
+    user: root
     command:
       - start
       - --user

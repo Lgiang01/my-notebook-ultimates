@@ -98,6 +98,21 @@ Giữ skeleton hiện tại và thêm từng lớp tối thiểu:
 
 Goal: biết chính xác phần nào từ upstream được port, phần nào bỏ lại.
 
+Reference audit decision:
+
+- Upstream repository: `https://github.com/lfnovo/open-notebook`
+- Pinned upstream SHA: `327d766e2ad2c86afe39eca5473b1441c6b2d749`
+- Reviewed upstream baseline files:
+  - `pyproject.toml`
+  - `run_api.py`
+  - `api/main.py`
+  - `api/auth.py`
+  - `docker-compose.yml`
+  - `open_notebook/database`
+  - `frontend/package.json`
+- Gate 0 copies architecture and workflow patterns only, not full business features.
+- Gate 0 creates a minimal `schema_migrations` baseline and defers full notebook/source/note/vector migrations until the source/search milestone.
+
 Tasks:
 
 - Pin commit SHA của repo tham khảo trong planning note hoặc implementation PR.
@@ -495,12 +510,12 @@ PR summary should include:
 
 ## 14. Open Questions
 
-- Should API startup fail hard when `MY_NOTEBOOK_ENCRYPTION_KEY` is missing, or warn until credential storage is used?
-- Should Gate 0 include a worker process, or defer background jobs until source ingest?
-- Should the full upstream migration set be ported now, or should Gate 0 start with only schema versioning?
-- Should frontend use the full UI stack immediately, or wait until cockpit implementation starts?
-- Should Docker Compose include Ollama profile in Gate 0, or document it as optional for the next milestone?
-- What is the minimum supported Node version for this repo?
+- Should API startup fail hard when `MY_NOTEBOOK_ENCRYPTION_KEY` is missing, or warn until credential storage is used? Decision for Gate 0: boot locally with a clear warning, and keep credential storage disabled until the key is replaced.
+- Should Gate 0 include a worker process, or defer background jobs until source ingest? Decision for Gate 0: defer workers until source ingest.
+- Should the full upstream migration set be ported now, or should Gate 0 start with only schema versioning? Decision for Gate 0: start with only schema versioning.
+- Should frontend use the full UI stack immediately, or wait until cockpit implementation starts? Decision for Gate 0: use a minimal Next.js health shell and defer the full cockpit UI stack.
+- Should Docker Compose include Ollama profile in Gate 0, or document it as optional for the next milestone? Decision for Gate 0: keep the optional Ollama profile documented but do not make it a dependency.
+- What is the minimum supported Node version for this repo? Decision for Gate 0: Node.js `>=20.9.0`, matching the current Next.js baseline.
 - Should `develop` remain the active integration branch, or should Gate 0 work merge directly into `main`?
 
 ## 15. Handoff

@@ -1,0 +1,9 @@
+Dưới đây là các tài liệu và ghi chú mới được ghi nhận trong 24 giờ qua:
+
+### 1. CÁC TÀI LIỆU MỚI (SOURCES)
+{sources_context}
+
+### 2. CÁC GHI CHÚ MỚI (NOTES)
+{notes_context}
+
+Hãy dựa vào các thông tin trên để tạo Bản tin Tri thức Hằng ngày (Daily Digest) theo đúng cấu trúc và hướng dẫn.
