@@ -18,7 +18,8 @@ marked uncertainty.
   and export safeguards.
 - `report-outline.md`: thesis-report structure.
 - `changelog.md`: documentation updates and TODOs.
-- `modules/`: per-module implementation notes.
+- `modules/`: per-module implementation notes, including Daily Digest, Evidence
+  Workspace, RAG retrieval/citation, and Agentic Workflows.
 
 ## Documentation Rules
 
