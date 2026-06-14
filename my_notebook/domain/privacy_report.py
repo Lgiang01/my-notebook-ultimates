@@ -1,13 +1,15 @@
-from dataclasses import dataclass, field
+from typing import ClassVar, List, Optional
+from pydantic import Field
+from my_notebook.domain.base import ObjectModel
 
 
-@dataclass(frozen=True)
-class PrivacyReport:
-    action_id: str
+class PrivacyReport(ObjectModel):
+    table_name: ClassVar[str] = "privacy_report"
+    action_id: Optional[str] = None
     provider_mode: str
     destination: str
-    context_items: list[str] = field(default_factory=list)
+    context_items: List[str] = Field(default_factory=list)
     secret_scan_status: str = "PASS"
     citation_status: str = "PASS"
     export_allowed: bool = True
-    warnings: list[str] = field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
