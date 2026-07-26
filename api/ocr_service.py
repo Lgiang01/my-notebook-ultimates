@@ -14,6 +14,11 @@ class OcrService:
         """Lưu file tạm, đẩy qua Ngrok lên Colab để OCR + Sửa lỗi bằng Qwen"""
         if not self.base_url:
             raise ValueError("Cấu hình COLAB_NGROK_URL chưa được thiết lập trong file .env")
+        if not self.settings.allow_external_providers:
+            raise ValueError(
+                "OCR qua Colab là external provider. "
+                "Set ALLOW_EXTERNAL_PROVIDERS=true in .env to enable."
+            )
 
         # Tận dụng cấu trúc thư mục data/uploads sẵn có của bạn
         temp_dir = "./data/uploads"

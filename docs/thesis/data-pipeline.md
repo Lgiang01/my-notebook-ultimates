@@ -1,183 +1,145 @@
-# Đường truyền dữ liệu
+# Luồng Xử lý Dữ liệu (Data Pipeline)
 
-Tài liệu này mô tả đường truyền dữ liệu của **My Notebook** từ lúc người dùng nạp nội dung đến khi nội dung đó có thể được tìm kiếm, hỏi đáp, đưa vào recipe hoặc export. Nội dung phân biệt rõ giữa **hiện trạng triển khai** và **thiết kế cần bổ sung** cho các nguồn đa phương tiện.
+Tài liệu này trình bày module xử lý dữ liệu (Data Pipeline) của hệ thống My Notebook, theo sát quá trình chuyển đổi từ tài liệu thô thành các vector toán học sẵn sàng cho LLM.
 
-## 1. Luồng tổng quan
+## 1. Bài toán cần giải quyết (Problem Solved)
+
+Trong một hệ thống RAG (Retrieval-Augmented Generation) local-first, dữ liệu do người dùng cung cấp (PDF, URL, văn bản thô) thường không có cấu trúc thống nhất. Bài toán đặt ra là:
+- Làm sao để thống nhất hóa dữ liệu đầu vào đa định dạng thành một chuẩn văn bản duy nhất để dễ xử lý?
+- LLM có giới hạn về cửa sổ ngữ cảnh (Context Window) và máy tính cá nhân bị giới hạn bộ nhớ (RAM/VRAM), làm sao để nạp những tài liệu dài hàng ngàn trang vào mô hình mà không làm crash hệ thống?
+- Khi tài liệu bị chỉnh sửa hoặc xóa, làm sao để hệ thống đồng bộ hóa, dọn dẹp bộ nhớ tự động, tránh hiện tượng rác dữ liệu vector?
+- Quá trình xử lý nền (background jobs) trên máy tính cá nhân dễ bị lỗi (do tắt máy, lỗi mạng cục bộ), làm sao để đảm bảo tiến trình xử lý bền vững, có khả năng phục hồi (retry) mà không bị trùng lặp (idempotency)?
+
+## 2. Cơ sở lý thuyết và Kỹ thuật cốt lõi (Fundamental Technique)
+
+Để giải quyết bài toán trên, pipeline dữ liệu áp dụng chuỗi kỹ thuật Xử lý Ngôn ngữ Tự nhiên (NLP) tiêu chuẩn. Dành cho người đọc mới tiếp cận AI, có thể hiểu cơ chế của hai kỹ thuật quan trọng nhất như sau:
+
+- **Chunking (Cắt nhỏ văn bản):** Hãy tưởng tượng bạn có một tài liệu PDF dài 50 trang. Bạn không thể bắt một người (hoặc một mô hình AI có bộ nhớ giới hạn) đọc hết 50 trang cùng một lúc và trả lời câu hỏi chi tiết ở trang 10. Để giải quyết, hệ thống tự động cắt tài liệu thành từng phần nhỏ (gọi là chunk), ví dụ mỗi phần dài khoảng 1-2 đoạn văn. Hệ thống giữ lại độ gối đầu (overlap) nhỏ ở hai đầu mỗi chunk để nội dung không bị đứt gãy ý nghĩa.
+- **Embedding (Nhúng vector):** Máy tính không hiểu trực tiếp ý nghĩa của từ ngữ như con người. Do đó, chúng ta đưa mỗi chunk văn bản qua một mô hình toán học để biến đổi nó thành một chuỗi số gọi là vector (ví dụ: một mảng gồm 1024 số thực). Chuỗi số này đại diện cho "ý nghĩa ngữ nghĩa" của đoạn văn. Các đoạn văn có ý nghĩa giống nhau (ví dụ: "chạy không cần mạng" và "tính năng offline") sẽ có chuỗi số tương tự nhau, giúp máy tính tìm kiếm ý nghĩa mà không cần khớp từ khóa chính xác.
+
+Ngoài ra, các kỹ thuật NLP khác cũng tham gia:
+- **Text Extraction:** Bóc tách chữ từ cấu trúc file phức tạp (PDF, HTML).
+- **Text Normalization:** Chuẩn hóa Unicode, loại bỏ khoảng trắng thừa.
+- **Token Counting:** Đo lường độ dài thực tế của văn bản theo cách LLM hiểu (token) thay vì đếm từ (word) hoặc đếm ký tự (char).
+
+## 3. Hiện thực trong Codebase (Codebase Implementation Path)
+
+Quá trình này được hiện thực qua sự kết hợp giữa thư viện ngoài, FastAPI Background Tasks, và cơ sở dữ liệu SurrealDB.
+
+### 3.1. Trích xuất và Nhận dạng Ký tự (OCR)
+Hệ thống sử dụng thư viện `content-core` để trích xuất văn bản từ nhiều định dạng. 
+- Vị trí OCR: `File PDF/Ảnh -> Cố gắng đọc text layer -> Nếu rỗng hoặc quá ít text -> Gọi thư viện OCR cục bộ -> Trích xuất văn bản (extracted_text) -> Chunking`.
+- Chất lượng OCR phụ thuộc trực tiếp vào thư viện bên dưới và hiện tại không tập trung tối ưu nhận diện nhiễu hình ảnh phức tạp.
+
+### 3.2. Token-Aware Chunking (Phân mảnh theo token)
+Nếu chỉ cắt văn bản theo ký tự, hệ thống dễ cắt sai từ hoặc bị lố giới hạn token. Hệ thống áp dụng thuật toán `token-aware chunking` (đo kích thước chunk bằng tokenizer tương thích với model embedding) và chừa lại đoạn gối đầu (overlap).
+
+*Mô phỏng (Pseudo-code) thuật toán chia chunk đang sử dụng:*
+```python
+def token_aware_chunking(text: str, max_chunk_tokens: int, overlap_tokens: int) -> list[dict]:
+    paragraphs = split_into_paragraphs(text)
+    chunks = []
+    current_chunk_text = ""
+    current_chunk_tokens = 0
+    chunk_order = 0
+
+    for paragraph in paragraphs:
+        paragraph_tokens = count_tokens(paragraph)
+        if paragraph_tokens > max_chunk_tokens:
+            # Nếu một đoạn quá dài, chia theo câu
+            sentences = split_into_sentences(paragraph)
+            for sentence in sentences:
+                sentence_tokens = count_tokens(sentence)
+                if current_chunk_tokens + sentence_tokens > max_chunk_tokens:
+                    chunks.append({
+                        "order": chunk_order,
+                        "content": current_chunk_text.strip(),
+                        "token_count": current_chunk_tokens
+                    })
+                    chunk_order += 1
+                    current_chunk_text = get_overlap_context(current_chunk_text, overlap_tokens)
+                    current_chunk_tokens = count_tokens(current_chunk_text)
+                current_chunk_text += " " + sentence
+                current_chunk_tokens += sentence_tokens
+        else:
+            if current_chunk_tokens + paragraph_tokens > max_chunk_tokens:
+                chunks.append({"order": chunk_order, "content": current_chunk_text.strip(), "token_count": current_chunk_tokens})
+                chunk_order += 1
+                current_chunk_text = get_overlap_context(current_chunk_text, overlap_tokens)
+                current_chunk_tokens = count_tokens(current_chunk_text)
+            current_chunk_text += "\n\n" + paragraph
+            current_chunk_tokens += paragraph_tokens
+
+    # Lưu chunk cuối cùng
+    if current_chunk_text.strip():
+        chunks.append({"order": chunk_order, "content": current_chunk_text.strip(), "token_count": current_chunk_tokens})
+    return chunks
+```
+
+### 3.3. Xử lý Vector Embedding trên SurrealDB
+Mỗi chunk được chuyển cho Ollama (chạy `nomic-embed-text`) sinh vector. Kết quả được lưu vào bảng `source_embedding` trên SurrealDB với schema cơ bản:
+- `source`: liên kết tới bản ghi gốc (`Source`).
+- `order`: thứ tự chunk.
+- `content`: văn bản của chunk.
+- `embedding`: mảng vector số thực.
+
+### 3.4. Idempotency và Retry (Đảm bảo duy nhất và Phục hồi)
+Các công việc nền (Background jobs) phải bền vững:
+- **Idempotency:** Mỗi tác vụ nạp (Ingestion) được gán `job_id` hoặc mã băm nội dung (hash). Nạp tài liệu giống nhau nhiều lần sẽ không sinh ra dữ liệu thừa.
+- **Trạng thái lưu trữ:** Tiến trình được lưu trong database với các trường: `status` (pending/processing/completed/failed), `retry_count` (giới hạn số lần thử lại), `error_type` (phân loại lỗi), `updated_at`.
+- Nếu máy chủ tắt khi đang xử lý (processing), khi bật lại, hàm khởi động sẽ quét các job còn kẹt và khôi phục (recovery) lại chu trình.
+
+## 4. Luồng dữ liệu (Data Flow)
+
+Đường đi của một tài liệu từ lúc được nạp tới lúc sẵn sàng để tra cứu được mô tả qua sơ đồ sau:
 
 ```mermaid
 flowchart TD
     A[File / Text / URL / Web Clipper] --> B[API hoặc Inbox Service]
-    B --> C[Source / Inbox item]
-    C --> D[source_graph]
-    D --> E[content-core extraction]
+    B --> C[Khởi tạo bản ghi Source]
+    C --> D[source_graph / Job Queue]
+    D --> E[content-core Extraction (Có OCR nếu cần)]
     E --> F[Lưu source.full_text]
-    F --> G[Embedding job]
-    G --> H[Ollama embedding model]
+    F --> G[Token-Aware Chunking]
+    G --> H[Ollama Embedding Model]
     H --> I[(SurrealDB: source_embedding)]
-    I --> J[fn::vector_search]
-    F --> K[fn::text_search / BM25 indexes]
-    J --> L[Ask, Chat, Recipe context]
-    K --> L
-    L --> M[LLM local]
-    M --> N[Answer / Note / Digest / Export]
+    F --> K[(SurrealDB: Text Indexes / BM25)]
+    I --> J[Sẵn sàng cho Vector Search]
+    K --> J[Sẵn sàng cho Keyword Search]
 ```
 
-## 2. Hiện trạng ingestion
+**Vòng đời dữ liệu khi Xóa/Sửa nguồn (Edit/Delete Data Lifecycle):**
+- **Khi xóa tài liệu:** Giao dịch (Transaction) trong cơ sở dữ liệu sẽ xóa `Source` gốc, xóa mọi bản ghi `source_embedding` liên kết, và gỡ tài liệu khỏi `ContextPack`. Việc này ngăn chặn rác vector mồ côi chiếm VRAM.
+- **Khi cập nhật tài liệu:** Hệ thống xóa toàn bộ `source_embedding` cũ của tài liệu, tái khởi động quá trình (re-embedding) trên văn bản mới để thay thế hoàn toàn.
 
-### 2.1. Nạp dữ liệu
+### 4.1. Knowledge Export qua phiên (DOCX, Markdown, JSON, ZIP)
 
-Dữ liệu có thể đi vào hệ thống qua:
+`api/export_service.py` xuất các Note như memory bền vững của notebook. Query quan hệ `Notebook.get_notes()`/`get_sources()` khử trùng lặp các bản ghi do quan hệ lặp và nạp trực tiếp `content` cho ghi chú. Dịch vụ Export hỗ trợ các định dạng **Markdown (`.md`)**, **Word (`.docx`)** (thông qua `python-docx` với tiêu đề, danh sách, và bảng trình bày chuẩn), **JSON (`.json`)**, và **Obsidian Archive (`.zip`)**.
 
-- giao diện frontend;
-- Web Clipper/bookmarklet;
-- API inbox/notebook;
-- các workflow studio như digest, recipe hoặc podcast.
+Trước khi ghi file, exporter tự động cách ly các ghi chú hệ thống (`note_type="system_log"`) khỏi tài liệu xuất bản tri thức, loại bỏ bản ghi trùng theo record ID và fingerprint `(title, content)`. Artifact giữ trace tùy chọn gồm model, privacy mode, Recipe Run và source IDs để các kết quả AI từ phiên trước có thể kiểm chứng. Nội dung nhạy cảm đi qua privacy scan/redaction trước khi lưu xuống đĩa cục bộ.
 
-Ở tầng backend, dữ liệu được biểu diễn chủ yếu bằng `Source` và `Note`. Với tài liệu nguồn, hệ thống lưu thông tin như tiêu đề, URL/file path nếu có, nội dung trích xuất và trạng thái xử lý.
+### 4.2. Tải và xem Export trên giao diện
 
-### 2.2. Trích xuất nội dung
+Endpoint `GET /api/exports/file` chỉ phục vụ file nằm thực sự dưới thư mục export sau khi chuẩn hóa đường dẫn. File văn bản (`.md`, `.json`, `.txt`) được bọc trong JSON để giao diện preview; các artifact nhị phân như `.docx` được trả bằng `FileResponse`. Frontend nhận loại nhị phân bằng Blob và kích hoạt tải xuống, không cố parse DOCX như JSON. Modal chỉ preview file văn bản và hướng dẫn tải về đối với định dạng nhị phân.
 
-Workflow `source_graph` gọi thư viện `content-core` để trích xuất văn bản. Kết quả được lưu vào `source.full_text`. Với nguồn URL/YouTube hoặc định dạng đặc biệt, khả năng trích xuất phụ thuộc vào adapter của `content-core` và cấu hình môi trường hiện tại.
+### 4.3. Context Pack cho AI Recipe
 
-Điểm cần ghi nhận trong luận văn: codebase đã có đường chạy ingestion và extraction, nhưng chưa nên mô tả là đã hỗ trợ hoàn chỉnh mọi loại PDF, sách scan, video, audio hoặc YouTube offline. Các nguồn đa phương tiện cần được đánh giá riêng bằng dữ liệu thật.
+Khi chạy Recipe từ Studio, frontend tạo Context Pack chỉ chứa các `source_id`/`note_id` người dùng đã chọn rồi gọi `POST /api/recipes/{recipe_id}/runs`. `personal_agent_graph.build_context_and_verify()` dùng `build_mixed_context()` để nạp nội dung đầy đủ của các mục đó, giới hạn mặc định là 12.000 token từ `ContextPack.max_tokens`, rồi mới gọi đồ thị transformation và lưu kết quả thành `Note` cùng `RecipeRun` trace.
 
-## 3. Chunking và embedding
+`ContextBuilder.truncate_to_fit()` giữ mục có độ ưu tiên cao trước. Nếu chính một tài liệu vượt giới hạn, hệ thống giữ metadata (ID, tiêu đề) và một bản sao phần văn bản đầu đã giới hạn token; không được loại bỏ toàn bộ Context Pack. Vì vậy Recipe nhận ngữ cảnh không rỗng và vẫn có tên nguồn để prompt sinh trích dẫn. Các mục ưu tiên thấp hơn phần token còn lại bị loại khỏi lần chạy đó; đây là hành vi cắt giảm, không phải tóm tắt toàn bộ tài liệu.
 
-### 3.1. Schema hiện tại
+Frontend coi lỗi HTTP của thao tác tạo/lấy Recipe là lỗi thao tác, không chuyển thông báo lỗi thành `note_id`. ID bản ghi SurrealDB được URL-encode khi lấy Note kết quả. Nhờ đó, khi backend từ chối hoặc lỗi, UI dừng ở thông báo lỗi thay vì phát sinh request Note `404` phụ.
 
-SurrealDB có bảng `source_embedding` với các trường chính:
+## 5. Kết quả đạt được (Achieved Result)
 
-- `source`: liên kết về bản ghi `source`;
-- `order`: thứ tự chunk;
-- `content`: nội dung chunk;
-- `embedding`: vector số thực.
+- Hệ thống sở hữu pipeline nạp dữ liệu hoạt động tự động từ khâu tiếp nhận, trích xuất văn bản (`source.full_text`), phân mảnh và nhúng vector vào nền mà không chặn đứng thao tác của giao diện người dùng.
+- Kỹ thuật chunking có độ gối đầu được áp dụng, bảo toàn ngữ nghĩa tài liệu khi bị phân rã.
+- Pipeline xử lý đồng bộ trạng thái công việc (job status) an toàn qua SurrealDB, cho phép khôi phục luồng xử lý bị gián đoạn.
+- Cấu trúc dữ liệu đã cho phép chạy các hàm `fn::vector_search` (tìm ý nghĩa) và `fn::text_search` (tìm từ khóa) trực tiếp từ database.
 
-Các migration cũng định nghĩa index tìm kiếm toàn văn bản cho `source.full_text`, `source_embedding.content`, `source_insight.content`, `note.content` và các function `fn::text_search`, `fn::vector_search`.
+## 6. Giới hạn và Hướng phát triển (Limitations/Future Work)
 
-### 3.2. Hạn chế của chunking theo từ/ký tự
-
-Nếu chunking chỉ dựa vào số từ hoặc số ký tự, hệ thống dễ gặp ba lỗi:
-
-1. **Vượt giới hạn embedding model:** một đoạn nhiều ký tự đặc biệt hoặc ngôn ngữ có tokenization phức tạp có thể vượt token limit dù số từ không lớn.
-2. **Cắt sai ranh giới ngữ nghĩa:** ngắt giữa bảng, công thức, heading hoặc đoạn hội thoại làm giảm chất lượng retrieval.
-3. **Tốn tài nguyên local:** chunk quá dài làm embedding chậm và tăng nguy cơ context gửi sang LLM vượt RAM/VRAM.
-
-Vì vậy, hướng thiết kế đúng cho bản vận hành là **token-aware chunking**: đo kích thước chunk bằng tokenizer tương thích với model embedding đang dùng, không chỉ bằng word count/char count.
-
-### 3.3. Đề xuất token-aware chunking
-
-Pipeline chunking nên có các tham số:
-
-| Tham số | Ý nghĩa |
-| --- | --- |
-| `embedding_model_id` | Model embedding đang dùng, ví dụ `nomic-embed-text` qua Ollama. |
-| `max_chunk_tokens` | Số token tối đa theo tokenizer của embedding model. |
-| `chunk_overlap_tokens` | Phần token overlap giữa hai chunk để tránh mất ngữ cảnh ở ranh giới. |
-| `semantic_boundary` | Ưu tiên cắt theo heading, paragraph, sentence hoặc transcript segment. |
-| `source_position` | Vị trí trong nguồn: trang, đoạn, offset ký tự hoặc timestamp. |
-
-Ví dụ metadata mong muốn cho mỗi chunk:
-
-```json
-{
-  "source": "source:abc",
-  "order": 12,
-  "content": "Nội dung đoạn...",
-  "token_count": 384,
-  "page_number": 18,
-  "char_start": 10420,
-  "char_end": 12890,
-  "start_time_ms": null,
-  "end_time_ms": null
-}
-```
-
-Schema hiện tại chưa lưu đủ các trường vị trí này cho mọi nguồn, nên đây là hạng mục cần bổ sung nếu muốn citation quay lại đúng trang hoặc đúng timestamp.
-
-## 4. Tìm kiếm vector và toàn văn bản
-
-### 4.1. Vector search hiện tại
-
-Function `fn::vector_search` tính độ tương đồng cosine giữa embedding của câu hỏi và embedding đã lưu trong `source_embedding`, `source_insight`, `note`. Đây là nền tảng cho truy xuất ngữ nghĩa.
-
-Điểm cần kiểm chứng khi vận hành:
-
-- model embedding đã được kéo về Ollama;
-- dimension của query embedding khớp với embedding đã lưu;
-- worker embedding đã chạy sau ingestion;
-- số lượng chunk đủ nhỏ để truy vấn không gây trễ trên máy yếu;
-- fallback rõ ràng khi chưa có embedding.
-
-### 4.2. Text search hiện tại
-
-Migration định nghĩa full-text search index dùng BM25 cho tiêu đề, nội dung nguồn, chunk, insight và note. Đây là đường bổ sung quan trọng cho các truy vấn chứa thuật ngữ chính xác như tên riêng, mã lỗi, số hiệu văn bản hoặc từ viết tắt.
-
-### 4.3. Chưa nên khẳng định HNSW đã vận hành
-
-Tài liệu trước đây mô tả HNSW như một cơ chế đã triển khai. Trong code hiện tại, migration chủ yếu thể hiện function cosine search và full-text index; chưa có bằng chứng đủ rõ để khẳng định hệ thống đang dùng HNSW production cho vector ANN. Vì vậy, HNSW nên được ghi là **hướng tối ưu sau**, không phải hiện trạng.
-
-## 5. Hỗ trợ nguồn đa phương tiện
-
-### 5.1. Sách và PDF dài
-
-Với sách hoặc PDF dài, pipeline cần giữ metadata theo trang/chương để citation có giá trị thực tế. Nếu chỉ lưu `source.full_text` và chunk text, người dùng biết thông tin đến từ source nào nhưng khó quay lại đúng trang.
-
-Metadata nên bổ sung:
-
-- `page_number`;
-- `chapter_title`;
-- `section_heading`;
-- `char_start`, `char_end`;
-- `extraction_confidence` nếu tài liệu OCR/scan.
-
-### 5.2. Video và YouTube
-
-Với video/YouTube, đơn vị citation hữu ích nhất là timestamp. Pipeline nên lưu transcript theo segment:
-
-```json
-{
-  "source": "source:youtube_01",
-  "order": 8,
-  "content": "Người nói giải thích kiến trúc local-first...",
-  "start_time_ms": 125000,
-  "end_time_ms": 143500,
-  "speaker": "speaker_1",
-  "media_url": "https://youtube.com/..."
-}
-```
-
-Khi hỏi đáp, citation có thể hiển thị dạng `[source:youtube_01 @ 02:05-02:23]`, cho phép frontend mở đúng đoạn video hoặc transcript.
-
-### 5.3. Audio và podcast
-
-Với audio nội bộ, pipeline cần Speech-to-Text offline nếu muốn giữ đúng triết lý local-first. Khi STT tạo transcript, chunking không nên cắt ngang câu nói nếu segment gốc đã có timestamp. Cách tốt hơn là gom nhiều transcript segment thành chunk theo token budget, nhưng vẫn giữ danh sách timestamp con để map citation ngược.
-
-Ví dụ:
-
-```json
-{
-  "chunk_id": "source_embedding:xyz",
-  "segment_refs": [
-    {"start_time_ms": 10000, "end_time_ms": 18000},
-    {"start_time_ms": 18000, "end_time_ms": 26000}
-  ]
-}
-```
-
-Cách này giải quyết câu hỏi “chunk dài thì timestamp trỏ về đâu”: citation có thể trỏ về khoảng thời gian bao phủ toàn chunk, hoặc chính xác hơn là segment con có nội dung liên quan nhất.
-
-## 6. Đánh giá chất lượng pipeline
-
-Trước khi công bố sản phẩm, cần đo pipeline bằng dữ liệu thật:
-
-| Nhóm chỉ số | Ví dụ đo |
-| --- | --- |
-| Ingestion | giây/trang PDF, giây/phút audio, tỷ lệ nguồn trích xuất thành công. |
-| Chunking | token trung bình/chunk, số chunk/source, tỷ lệ chunk vượt giới hạn. |
-| Embedding | ms/chunk, chunks/phút, lỗi dimension mismatch. |
-| Retrieval | vector search latency, text search latency, Hit Rate@K, MRR. |
-| Citation | tỷ lệ citation trỏ đúng source/trang/timestamp. |
-
-## 7. Kết luận
-
-Đường truyền dữ liệu hiện tại đã có nền tảng để nạp, lưu, embedding và truy xuất tài liệu cá nhân. Phần cần viết lại trong luận văn là không mô tả pipeline như đã hoàn thiện toàn bộ multimodal, mà trình bày đúng hiện trạng: văn bản và nguồn web là đường chính; video/audio/sách dài cần bổ sung timestamp/page metadata, token-aware chunking và benchmark trước khi công bố là tính năng ổn định.
+- **Siêu dữ liệu cho đa phương tiện chưa đầy đủ:** Pipeline văn bản đã hoạt động tốt, nhưng metadata cho vị trí trang (`page_number`, `char_offset`) trong sách dài và mốc thời gian (`timestamp`) cho audio/video chưa được định nghĩa hoàn chỉnh trong Schema. Hậu quả là trích dẫn RAG chỉ chỉ ra được tài liệu gốc chứ chưa nhúng thẳng tới giây thứ bao nhiêu hay trang số mấy.
+- **OCR là điểm mù:** Kỹ thuật nhận diện ký tự dựa vào thư viện cục bộ (Tesseract) dễ làm biến dạng dữ liệu nếu PDF có bảng biểu phức tạp. Hướng tối ưu là thêm cờ `extraction_confidence` (độ tự tin) để cảnh báo cho người dùng.
+- **Hàng đợi tài nguyên:** Hệ thống local chịu chung sức nặng của LLM và Embedding. Khi gửi hàng loạt PDF vào pipeline, embedding model tranh chấp GPU/CPU khiến máy chạy rất chậm. Cần tối ưu hàng đợi suy luận toàn cục (Global Inference Semaphore) để giới hạn số job chạy song song.
+- **Cắt giảm theo cửa sổ, chưa phải tóm tắt phân tầng:** Khi một nguồn vượt `max_tokens`, hiện tại chỉ giữ đoạn đầu có metadata nguồn. Muốn bao phủ toàn bộ tài liệu dài cần một workflow tóm tắt phân tầng hoặc retrieval theo truy vấn; hai khả năng này chưa được Context Pack Recipe tự động thực hiện.

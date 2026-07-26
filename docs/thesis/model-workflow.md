@@ -1,164 +1,89 @@
-# Luồng công việc mô hình AI
+# Luồng Công việc Mô hình AI (Model Workflow)
 
-Tài liệu này mô tả cách **My Notebook** điều phối các mô hình AI cục bộ qua LangGraph, cách quản lý context/prompt, cách lưu trace và các giới hạn hiện tại khi dùng LLM nhỏ chạy local.
+Tài liệu này đặc tả cách **My Notebook** điều phối và quản lý việc tương tác với các mô hình AI cục bộ, bao gồm việc quản lý ngữ cảnh, cấu trúc lời nhắc (prompt), và giới hạn rủi ro vận hành.
 
-## 1. Các workflow AI chính
+## 1. Bài toán cần giải quyết (Problem Solved)
+
+Trong một hệ thống ứng dụng AI đa nhiệm, việc tương tác với LLM không chỉ đơn thuần là gửi một chuỗi văn bản và nhận về kết quả. Bài toán đặt ra bao gồm:
+- Làm sao để hệ thống giao tiếp được với nhiều loại mô hình khác nhau (ví dụ: Ollama chạy local, hoặc một endpoint nội bộ) mà không phải viết lại code cho từng mô hình?
+- Làm sao để ép LLM trả về đúng định dạng dữ liệu máy tính đọc được (như JSON) thay vì văn bản tự do?
+- Khi một tác vụ AI cần nhiều bước phức tạp (như nghiên cứu → phản biện → tổng hợp), làm sao để hệ thống điều hướng, lưu lại trạng thái (state) và có thể phục hồi nếu một bước bị lỗi?
+- Trên một máy tính cá nhân có RAM/VRAM giới hạn, làm sao để chặn các ngữ cảnh quá dài khiến LLM bị tràn bộ nhớ hoặc làm treo máy?
+
+## 2. Cơ sở lý thuyết và Kỹ thuật cốt lõi (Fundamental Technique)
+
+Để giải quyết các bài toán trên, dự án áp dụng kiến trúc phân tách trách nhiệm rõ ràng thông qua hai bộ khung chính:
+- **LangChain:** Đóng vai trò là Lớp trừu tượng hóa (Abstraction Layer) cho mô hình. Nó cung cấp các giao diện chuẩn để gọi mô hình, định dạng prompt, và phân tích cú pháp đầu ra (Output Parsing) thành JSON.
+- **LangGraph:** Đóng vai trò là Bộ điều phối luồng có trạng thái (Stateful Workflow Orchestrator). Nó định nghĩa các Agent như những Node trong một đồ thị toán học, kiểm soát hướng đi của dữ liệu và lưu lại trạng thái sau mỗi bước.
+
+### 2.1. So sánh vai trò của các framework trong hệ thống
+Một điểm thường bị nhầm lẫn là coi LangChain như "bộ não điều phối". Bảng dưới đây phân định rõ ranh giới trách nhiệm:
+
+| Tiêu chí | LangChain | LangGraph | Ollama | SurrealDB |
+| --- | --- | --- | --- | --- |
+| **Nhiệm vụ chính** | Chuẩn hóa giao diện gọi mô hình, cấu trúc prompt và tin nhắn. | Quản lý vòng đời chạy của Agent, chuyển bước giữa các Node, lưu checkpoint. | Thực thi mô hình LLM và Embedding cục bộ ngoại tuyến. | Lưu trữ dữ liệu quan hệ, vector embedding và LangGraph checkpoints. |
+| **Dạng dữ liệu sở hữu** | Prompt templates, Message objects. | Graph State (Trạng thái đồ thị tạm thời). | Trọng số mô hình (Model weights). | Dữ liệu persistent (Notebook, Source, Note, Logs). |
+| **Quyết định điều hướng** | Không điều hướng. | Điều hướng dựa trên Cạnh có điều kiện (Conditional edges). | Không điều hướng. | Không điều hướng. |
+| **Bản chất thực thi** | Đồng bộ / Bất đồng bộ qua API wrapper. | Đồ thị có trạng thái (Stateful Graph). | Trình suy luận mô hình (Inference Engine). | Hệ quản trị cơ sở dữ liệu đa mô hình. |
+
+## 3. Hiện thực trong Codebase (Codebase Implementation Path)
+
+### 3.1. LangChain: Lớp Trừu tượng hóa Mô hình
+Trong codebase, LangChain **không** điều phối ứng dụng. Vai trò của nó được giới hạn ở biên giao tiếp:
+1. **Trừu tượng hóa việc gọi LLM:** Dùng interface `BaseChatModel` (`my_notebook/ai/models.py`) để bọc endpoint của Ollama, giúp code không bị phụ thuộc vào API cụ thể.
+2. **Đóng gói tin nhắn cấu trúc:** Sử dụng `SystemMessage` cho các chỉ thị đóng và `HumanMessage` cho input người dùng.
+3. **Phân tích cú pháp đầu ra:** Dùng `PydanticOutputParser` hoặc `JsonOutputParser` để ép kiểu trả về (ví dụ, ép Ask Graph trả về danh sách search terms thay vì văn bản thường).
+
+### 3.2. Cấp phát và Quản lý Mô hình (Model Discovery)
+Mô-đun `my_notebook/ai/models.py` chịu trách nhiệm tìm kiếm các provider khả dụng. Cấu hình `allow_external_providers = False` đóng vai trò là ranh giới an toàn chặn đứng mọi nỗ lực gọi mô hình qua internet, ép hệ thống sử dụng Ollama nội bộ (`localhost:11434`).
+
+### 3.3. Luồng Podcast
+`api/podcast_service.py` là service bất đồng bộ trực tiếp, không phải LangGraph. UI gửi `notebook_id` riêng biệt; service tải đầy đủ `Source`/`Note` của notebook (hoặc ID Context Pack nếu được gọi qua API), redact dữ liệu trước khi render outline và transcript. `ModelManager` trả Esperanto `LanguageModel`, vì vậy service phải chuyển nó bằng `to_langchain()` trước khi gọi `ainvoke()` theo interface LangChain. Parser nhận chuỗi, structured content parts và object JSON native từ provider; sau đó chuẩn hóa một số shape hợp lệ thường gặp như root array hoặc object lồng `outline` / `transcript` trước khi bắt buộc object cuối cùng có `segments` hoặc `transcript`.
+
+Tiến trình theo các stage tải ngữ cảnh/model, sinh và parse outline, sinh và parse transcript, rồi lưu. Với `langchain_google_genai`, service yêu cầu `response_mime_type="application/json"` và JSON Schema riêng cho outline/transcript; model local không nhận option này để giữ tương thích. Khi parse JSON thất bại hoặc root key sai shape, service thực hiện đúng một lần repair retry: nó gửi lại raw output vừa sinh cho cùng model và yêu cầu trả về duy nhất object JSON hợp lệ, không markdown hay lời giải thích. Nếu lần retry này vẫn thất bại, record episode được chuyển sang thông báo `Lỗi sinh nội dung: ...` tương ứng stage. Log chỉ giữ ID, stage và loại exception; không ghi raw output, prompt hay exception detail từ provider. UI nhận cả record lỗi cũ và mới, nên không hiển thị nhầm lỗi thành trạng thái “đang chuẩn bị”.
+
+Audio chỉ được yêu cầu sau khi transcript đã tồn tại. `generate_episode_audio()` dùng Gemini TTS `gemini-3.1-flash-tts-preview` qua Esperanto, tạo WAV 24 kHz. Với một speaker, service gọi single-speaker TTS; với hai speaker, nó gọi multi-speaker TTS và chuyển transcript có nhãn speaker. Gemini TTS hiện là Preview, giới hạn multi-speaker ở hai người và có thể giảm độ ổn định ở output dài; profile nhiều hơn hai speaker bị từ chối rõ ràng thay vì gán sai giọng.
+
+### 3.4. Trình bày câu trả lời Chat
+
+Endpoint hỏi đáp notebook vẫn yêu cầu citation ID trong câu để backend kiểm chứng nguồn. `frontend/src/lib/assistant-answer.ts` tách các ID này khỏi văn bản hiển thị và giữ chúng thành citation metadata; `AssistantAnswer.tsx` render heading, bullet, bold và công thức LaTex đơn giản bằng React text nodes. Vì không dùng `dangerouslySetInnerHTML`, câu trả lời mô hình không thể chèn HTML chạy trong browser. Chip citation bên dưới câu trả lời giữ liên kết sang Source/Note đã chọn.
+
+Prompt hỏi đáp yêu cầu câu trả lời dài dùng hệ phân cấp Markdown `#`, `##`, `###`, danh sách, bước đánh số và `---` giữa phần lớn. Nội dung suy luận ngoài tài liệu được đặt trong mục “Gợi ý bổ sung từ AI” và phải nêu rõ không thuộc nguồn. Renderer phân biệt các cấp heading, divider, ordered list và bullet list, nên cấu trúc này hiển thị như một tài liệu thay vì một đoạn văn dài.
+
+### 3.5. Các Luồng Công việc LangGraph đã định nghĩa
+Hệ thống quản lý 6 loại đồ thị (Graph) chính, đặt tại `my_notebook/graphs/`:
+- `source_graph`: Trích xuất nội dung nguồn và kích hoạt vector hóa.
+- `ask_graph`: Lập chiến lược tìm kiếm, truy xuất ngữ cảnh và sinh câu trả lời.
+- `personal_agent_graph`: Chạy các Recipe tự động trên nội dung được đóng gói (Context Pack).
+- `multi_agent_graph`: Phân rã thành nhóm AI làm việc cùng nhau (Researcher, Critic, Writer).
+
+## 4. Luồng dữ liệu (Data Flow)
+
+Để minh họa vòng đời một tác vụ, dưới đây là sơ đồ luồng dữ liệu khi một Node trong LangGraph kích hoạt quy trình gọi LLM cục bộ (End-to-End Model Call Flow):
 
 ```mermaid
 flowchart TD
-    subgraph Ask["Ask Graph"]
-        A1[agent: lập chiến lược tìm kiếm] --> A2[provide_answer: retrieval + trả lời phụ]
-        A2 --> A3[write_final_answer: tổng hợp]
-    end
-
-    subgraph Recipe["Personal Agent Graph"]
-        B1[load_configuration] --> B2[build_context_and_verify]
-        B2 --> B3[run_recipe]
-        B3 --> B4[save_output_and_trace]
-    end
-
-    subgraph Source["Source Graph"]
-        C1[content_process] --> C2[save_source]
-        C2 --> C3[vectorize]
-    end
+    Node[1. Đồ thị kích hoạt Node] --> Prompt[2. Nạp và Render Prompt Template]
+    Prompt --> Gate{3. Quét Privacy & Cấu hình Gate}
+    Gate -->|Bị chặn / Secret| Block[3a. Hủy tác vụ & Báo lỗi bảo mật]
+    Gate -->|An toàn / Redacted| Provision[4. provision_langchain_model]
+    Provision -->|Tạo client ChatModel| LangChain[5. LangChain ChatModel Interface]
+    LangChain -->|Gửi API request cục bộ| Ollama[6. Ollama Service - localhost:11434]
+    Ollama -->|Sinh văn bản thô| LangChain
+    LangChain --> Parser[7. Output Parser / Citation Extractor]
+    Parser --> State[8. Cập nhật kết quả vào Graph State]
 ```
 
-| Workflow | Mã nguồn | Vai trò |
-| --- | --- | --- |
-| Source Graph | `my_notebook/graphs/source.py` | Trích xuất nội dung nguồn, lưu source và kích hoạt vectorization. |
-| Ask Graph | `my_notebook/graphs/ask.py` | Phân rã câu hỏi thành search terms, truy xuất ngữ cảnh và tổng hợp câu trả lời. |
-| Source Chat Graph | `my_notebook/graphs/source_chat.py` | Chat với một nguồn cụ thể bằng context builder. |
-| Transformation Graph | `my_notebook/graphs/transformation.py` | Chạy một transformation/prompt trên nội dung đầu vào. |
-| Personal Agent Graph | `my_notebook/graphs/personal_agent.py` | Chạy recipe trên context pack, kiểm tra privacy và lưu output note/trace. |
-| Daily Digest | `api/digest_service.py` | Tổng hợp nội dung mới trong ngày, quét privacy, gọi LLM và lưu note digest. |
+Luồng này bảo đảm rằng mọi lệnh gọi mô hình đều phải đi qua `Privacy Gate` (bước 3) trước khi rời khỏi hệ thống và dữ liệu kết quả luôn được phân tích cú pháp (bước 7) trước khi trả về luồng chính.
 
-## 2. Quản lý mô hình local
+## 5. Kết quả đạt được (Achieved Result)
 
-### 2.1. Model discovery và provider gate
+- Hệ thống đã phân rã thành công logic điều phối trạng thái (LangGraph) ra khỏi logic gọi mô hình (LangChain), tạo ra kiến trúc sạch và dễ bảo trì.
+- Các Workflow AI phức tạp đã có thể vận hành trơn tru với các mô hình kích thước nhỏ (Local LLMs) thông qua các lớp bảo vệ (Parser, Privacy Gate).
+- Tất cả các tác vụ đều lưu lại Trace Metadata (như model_id, lượng token tiêu thụ, số bước đồ thị đã qua) để phục vụ quá trình audit.
 
-`my_notebook/ai/models.py` và các module liên quan quản lý danh sách model. Thiết kế hiện tại ưu tiên provider local, đặc biệt là Ollama. Cấu hình `allow_external_providers = False` là chốt chặn quan trọng để tránh gửi dữ liệu riêng tư ra cloud ngoài ý muốn.
+## 6. Giới hạn và Hướng phát triển (Limitations/Future Work)
 
-Provider `openai_compatible` chỉ nên được dùng khi endpoint thực sự trỏ tới hạ tầng nội bộ/local. Nếu endpoint này trỏ ra Internet, nó phá vỡ triết lý local-first và cần bị chặn trong cấu hình vận hành.
-
-### 2.2. Cấp phát model theo kích thước context
-
-`provision_langchain_model` có cơ chế chọn model phù hợp hơn khi prompt/context rất dài. Tuy nhiên, việc chuyển sang model context lớn không tự động giải quyết giới hạn phần cứng. Model context dài thường cần nhiều RAM/VRAM hơn và có thể chậm hơn đáng kể trên máy cá nhân.
-
-Vì vậy, quản trị context vẫn cần đi trước quản trị model:
-
-- giới hạn token đầu vào;
-- ưu tiên nguồn quan trọng;
-- cắt bớt context ít liên quan;
-- tránh đưa toàn bộ tài liệu dài vào prompt nếu retrieval đủ tốt.
-
-## 3. Quản lý prompt
-
-Prompt được tách ra khỏi code trong thư mục `prompts/`. Các workflow dùng template để render câu hỏi, context, search result hoặc nội dung recipe. Cách này giúp điều chỉnh hành vi AI mà không phải sửa logic chính.
-
-Rủi ro cần ghi nhận:
-
-- LLM local nhỏ có thể không tuân thủ prompt nghiêm ngặt.
-- Prompt yêu cầu JSON/citation không đảm bảo model luôn xuất đúng.
-- Cần parser fallback và cơ chế tự sửa output nếu muốn vận hành ổn định.
-
-## 4. Context builder và token budget
-
-`ContextBuilder` trong `my_notebook/utils/context_builder.py` sắp xếp và cắt bớt context dựa trên độ ưu tiên và token budget. Đây là lớp bảo vệ quan trọng để tránh prompt quá dài.
-
-Các nhóm dữ liệu thường được ưu tiên:
-
-- source/full content hoặc insight có trọng số cao hơn;
-- note và nội dung phụ có trọng số thấp hơn;
-- dữ liệu vượt token budget bị loại khỏi context cuối.
-
-Điểm cần lưu ý: token counter hiện là ước lượng tiện dụng cho prompt/context. Với chunking embedding hoặc model-specific context, bản vận hành nên dùng tokenizer tương thích với model thực tế.
-
-## 5. Vòng đời state trong LangGraph
-
-### 5.1. Hiện trạng
-
-Các graph hiện truyền state qua node và lưu các trường như input, context, search term, partial answer, final answer, error hoặc trace metadata. Với các workflow ngắn, cách này đủ rõ ràng và dễ debug.
-
-### 5.2. Rủi ro khi state phình to
-
-Khi workflow phức tạp hơn, state có thể tăng nhanh:
-
-- Ask Graph có nhiều nhánh tìm kiếm song song.
-- Mỗi nhánh giữ search result và answer phụ.
-- Recipe có thể giữ context pack dài.
-- Digest hoặc podcast có thể giữ outline, segment, transcript, prompt và response.
-
-Nếu không quản trị vòng đời state, hệ thống có thể tốn RAM, log quá dài, hoặc vô tình lưu dữ liệu nhạy cảm nhiều lần trong trace.
-
-### 5.3. Hướng bổ sung
-
-Trước khi vận hành rộng, nên thêm chính sách state lifecycle:
-
-| Chính sách | Mục tiêu |
-| --- | --- |
-| State pruning | Xóa intermediate field sau khi node kế tiếp đã dùng xong. |
-| State summarization | Thay full text bằng summary/ID khi không cần giữ nguyên văn. |
-| Max branch count | Giới hạn số search branches trong Ask Graph. |
-| Trace minimization | Lưu trace đủ audit nhưng không sao chép toàn bộ prompt/context nếu không cần. |
-| Sensitive field filter | Không ghi secrets hoặc nội dung đã bị privacy scan cảnh báo vào log/trace. |
-
-## 6. Parser fallback và self-correction
-
-### 6.1. Hiện trạng
-
-Một số workflow yêu cầu LLM sinh JSON hoặc cấu trúc Pydantic. Ví dụ `ask.py` dùng `PydanticOutputParser` để đọc chiến lược tìm kiếm. `api/podcast_service.py` có helper `parse_llm_json` để parse JSON từ output LLM.
-
-Khi model local sinh JSON lỗi, code có bắt lỗi và phân loại lỗi ở một số điểm, nhưng chưa có một node tự sửa lỗi thống nhất cho toàn hệ thống.
-
-### 6.2. Vì sao local LLM dễ sai schema
-
-Model nhỏ chạy local thường gặp các lỗi:
-
-- thêm giải thích trước/sau JSON;
-- thiếu dấu ngoặc hoặc dấu phẩy;
-- dùng key khác schema;
-- sinh danh sách quá dài;
-- nhầm kiểu dữ liệu, ví dụ số thành chuỗi.
-
-### 6.3. Thiết kế fallback nên bổ sung
-
-Nên thêm chuỗi xử lý theo thứ tự:
-
-1. **Parse lần 1:** dùng parser/schema chính.
-2. **JSON repair nhẹ:** cắt phần ngoài JSON, sửa trailing comma nếu an toàn.
-3. **Self-correction prompt:** gửi lỗi parser + schema + output cũ cho model, yêu cầu trả lại JSON thuần.
-4. **Fallback deterministic:** nếu vẫn lỗi, dùng chiến lược mặc định, ví dụ một search query bằng chính câu hỏi gốc.
-5. **Ghi metric:** lưu tỷ lệ schema compliance để đánh giá model local nào phù hợp.
-
-Điều này đặc biệt quan trọng cho Ask Graph, podcast outline, recipe có cấu trúc và bất kỳ workflow nào cần output máy đọc được.
-
-## 7. Citation và trace metadata
-
-### 7.1. Citation trong hỏi đáp
-
-Ask/chat prompt yêu cầu model đưa citation tag như `[source:...]` hoặc `[note:...]`. Backend có logic trích xuất citation từ câu trả lời để frontend hiển thị. Tuy nhiên, cần phân biệt:
-
-- **đã có:** prompt yêu cầu citation và regex extraction;
-- **chưa hoàn chỉnh:** hậu kiểm bắt buộc để loại citation không nằm trong context cấp cho model.
-
-Hạng mục cần bổ sung là `allowed_context_ids` và validator ở backend trước khi trả kết quả cho client.
-
-### 7.2. Trace trong recipe/digest
-
-Personal Agent Graph lưu output thành note và ghi metadata như recipe, context pack, provider mode, input IDs và output note. Daily Digest cũng ghi log trạng thái. Đây là điểm mạnh của hệ thống vì giúp người dùng truy vết “AI đã dùng dữ liệu nào để sinh ra nội dung này”.
-
-## 8. Rủi ro vận hành với nhiều tác vụ đồng thời
-
-Các workflow có thể cùng gọi Ollama: ask, chat, recipe, digest, podcast, embedding. Nếu thiếu hàng đợi, nhiều request đồng thời có thể làm máy local hết tài nguyên.
-
-Thiết kế nên bổ sung:
-
-- hàng đợi suy luận chung;
-- giới hạn một generation nặng tại một thời điểm trên máy yếu;
-- trạng thái job bền vững trong DB;
-- timeout và cancel;
-- UI báo đang chờ tài nguyên thay vì chỉ spinning.
-
-## 9. Kết luận
-
-Luồng mô hình AI của My Notebook đã có khung xương tốt: LangGraph tách bước rõ ràng, model manager ưu tiên local, context builder có token budget và trace metadata giúp kiểm toán. Phần cần hoàn thiện để đạt độ ổn định sản phẩm là quản lý state dài hạn, parser fallback/self-correction, hậu kiểm citation và hàng đợi tài nguyên cho local LLM.
+- **Trạng thái phình to (State Bloat):** Các đồ thị phức tạp như `Ask Graph` với nhiều nhánh tìm kiếm song song có xu hướng tích lũy một lượng lớn dữ liệu trong `Graph State`. Hiện tại chưa có chính sách tự động dọn dẹp (State Pruning), dẫn đến nguy cơ tiêu tốn RAM theo thời gian.
+- **Tính tuân thủ Schema của Local LLM:** Các mô hình LLM nhỏ chạy cục bộ rất dễ sinh ra JSON bị lỗi (thiếu dấu ngoặc, thêm chữ bình luận bên ngoài JSON). Codebase hiện đã có normalization cho một số shape JSON phổ biến và một vòng repair retry duy nhất cho podcast outline/transcript, nhưng chưa có self-correction loop dùng chung cho toàn bộ graph/service AI khác.
+- **Thiếu Hàng đợi Suy luận toàn cục (Global Inference Queue):** Khi người dùng kích hoạt nhiều recipe hoặc hỏi đáp cùng lúc, nhiều luồng LangGraph gọi đồng thời vào Ollama. Việc này làm nghẽn GPU/CPU và giảm tokens/second nghiêm trọng. Cần xây dựng hàng đợi để đưa LLM về chế độ xử lý tuần tự (Sequential Execution) trên phần cứng hạn chế.

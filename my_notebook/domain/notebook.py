@@ -37,7 +37,18 @@ class Notebook(ObjectModel):
             """,
                 {"id": ensure_record_id(self.id)},
             )
-            return [Source(**src["source"]) for src in srcs] if srcs else []
+            sources = []
+            seen_ids = set()
+            for src in srcs or []:
+                if not src:
+                    continue
+                source_dict = src.get("source")
+                if isinstance(source_dict, dict) and source_dict.get("id"):
+                    sid = source_dict["id"]
+                    if sid not in seen_ids:
+                        seen_ids.add(sid)
+                        sources.append(Source(**source_dict))
+            return sources
         except Exception as e:
             logger.error(f"Error fetching sources for notebook {self.id}: {str(e)}")
             logger.exception(e)
@@ -47,14 +58,25 @@ class Notebook(ObjectModel):
         try:
             srcs = await repo_query(
                 """
-            select * omit note.content, note.embedding from (
+            select * omit note.embedding from (
                 select in as note from artifact where out=$id
                 fetch note
             ) order by note.updated desc
             """,
                 {"id": ensure_record_id(self.id)},
             )
-            return [Note(**src["note"]) for src in srcs] if srcs else []
+            notes = []
+            seen_ids = set()
+            for src in srcs or []:
+                if not src:
+                    continue
+                note_dict = src.get("note")
+                if isinstance(note_dict, dict) and note_dict.get("id"):
+                    nid = note_dict["id"]
+                    if nid not in seen_ids:
+                        seen_ids.add(nid)
+                        notes.append(Note(**note_dict))
+            return notes
         except Exception as e:
             logger.error(f"Error fetching notes for notebook {self.id}: {str(e)}")
             logger.exception(e)
@@ -494,7 +516,7 @@ class Note(ObjectModel):
     title: Optional[str] = None
     note_type: Optional[Literal["human", "ai", "draft", "insight"]] = "human"
     content: Optional[str] = None
-    origin: Optional[Literal["manual", "recipe", "daily_digest"]] = None
+    origin: Optional[Literal["manual", "recipe", "daily_digest", "multi_agent"]] = None
     
     # New trace & relations
     linked_source_ids: Optional[List[str]] = Field(default_factory=list)

@@ -314,7 +314,11 @@ class ContextBuilder:
 
     def truncate_to_fit(self, max_tokens: int) -> None:
         """
-        Remove items if total token count exceeds limit.
+        Keep the highest-priority context within the token limit.
+
+        An item may itself exceed the limit (for example, a long source document).
+        In that case retain a token-bounded copy of its text rather than removing
+        every item and producing an empty context.
 
         Args:
             max_tokens: Maximum allowed tokens
@@ -330,16 +334,72 @@ class ContextBuilder:
 
         logger.info(f"Truncating from {total_tokens} to {max_tokens} tokens")
 
-        current_tokens = total_tokens
-        removed_count = 0
+        original_item_count = len(self.items)
+        remaining_tokens = max_tokens
+        kept_items: List[ContextItem] = []
 
-        while current_tokens > max_tokens and self.items:
-            removed_item = self.items.pop()
-            current_tokens -= removed_item.token_count or 0
-            removed_count += 1
+        for item in self.items:
+            item_tokens = item.token_count or 0
+            if item_tokens <= remaining_tokens:
+                kept_items.append(item)
+                remaining_tokens -= item_tokens
+                continue
+
+            truncated_item = self._truncate_item_to_fit(item, remaining_tokens)
+            if truncated_item:
+                kept_items.append(truncated_item)
+            break
+
+        self.items = kept_items
+        current_tokens = sum(item.token_count or 0 for item in self.items)
+        removed_count = original_item_count - len(kept_items)
 
         logger.info(
-            f"Removed {removed_count} items, final token count: {current_tokens}"
+            f"Trimmed {removed_count} items, final token count: {current_tokens}"
+        )
+
+    @staticmethod
+    def _truncate_item_to_fit(item: ContextItem, max_tokens: int) -> Optional[ContextItem]:
+        """Return a token-bounded copy of a context item, preserving its metadata."""
+        if max_tokens <= 0 or not isinstance(item.content, dict):
+            return None
+
+        text_key = next(
+            (
+                key
+                for key in ("full_text", "content")
+                if isinstance(item.content.get(key), str) and item.content[key]
+            ),
+            None,
+        )
+        if text_key is None:
+            return None
+
+        original_text = item.content[text_key]
+        low, high = 0, len(original_text)
+        best_content: Optional[Dict[str, Any]] = None
+        best_token_count = 0
+
+        while low <= high:
+            midpoint = (low + high) // 2
+            candidate_content = {**item.content, text_key: original_text[:midpoint]}
+            candidate_tokens = token_count(str(candidate_content))
+            if candidate_tokens <= max_tokens:
+                best_content = candidate_content
+                best_token_count = candidate_tokens
+                low = midpoint + 1
+            else:
+                high = midpoint - 1
+
+        if best_content is None:
+            return None
+
+        return ContextItem(
+            id=item.id,
+            type=item.type,
+            content=best_content,
+            priority=item.priority,
+            token_count=best_token_count,
         )
 
     def remove_duplicates(self) -> None:
@@ -419,6 +479,19 @@ async def build_notebook_context(
     builder = ContextBuilder(
         notebook_id=notebook_id, context_config=context_config, max_tokens=max_tokens
     )
+
+    if not notebook_id:
+        builder.items = []
+        for source_id in source_ids or []:
+            await builder._add_source_context(source_id, "full content and insights")
+        for note_id in note_ids or []:
+            await builder._add_note_context(note_id, "full content")
+        builder.remove_duplicates()
+        builder.prioritize()
+        if max_tokens:
+            builder.truncate_to_fit(max_tokens)
+        return builder._format_response()
+
     return await builder.build()
 
 
@@ -437,12 +510,13 @@ async def build_mixed_context(
     note_ids: Optional[List[str]] = None,
     notebook_id: Optional[str] = None,
     max_tokens: Optional[int] = None,
+    source_inclusion_level: str = "insights",
 ) -> Dict[str, Any]:
     """Build context from mixed sources."""
     context_config = ContextConfig(max_tokens=max_tokens)
 
     if source_ids:
-        context_config.sources = {sid: "insights" for sid in source_ids}
+        context_config.sources = {sid: source_inclusion_level for sid in source_ids}
 
     if note_ids:
         context_config.notes = {nid: "full content" for nid in note_ids}
@@ -450,4 +524,17 @@ async def build_mixed_context(
     builder = ContextBuilder(
         notebook_id=notebook_id, context_config=context_config, max_tokens=max_tokens
     )
+
+    if not notebook_id:
+        builder.items = []
+        for source_id in source_ids or []:
+            await builder._add_source_context(source_id, source_inclusion_level)
+        for note_id in note_ids or []:
+            await builder._add_note_context(note_id, "full content")
+        builder.remove_duplicates()
+        builder.prioritize()
+        if max_tokens:
+            builder.truncate_to_fit(max_tokens)
+        return builder._format_response()
+
     return await builder.build()

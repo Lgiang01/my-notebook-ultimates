@@ -15,6 +15,16 @@ export type RecipeRun = {
   createdAt: string;
 };
 
+export class RecipeApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = "RecipeApiError";
+  }
+}
+
 export async function listRecipes(): Promise<Recipe[]> {
   return [
     {
@@ -43,29 +53,21 @@ export async function getRecipeRun(
   baseUrl: string = getApiBaseUrl(),
   fetcher: typeof fetch = fetch
 ): Promise<RecipeRun> {
-  try {
-    const response = await fetcher(`${baseUrl}/api/recipes/runs/${runId}`);
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-    const data = await response.json();
-    return {
-      id: data.id || data.run_id || runId,
-      recipeId: data.recipe_id || "summarize",
-      status: data.output_note_id ? "completed" : "running",
-      result: data.output_note_id || "",
-      createdAt: data.created || new Date().toISOString()
-    };
-  } catch (error) {
-    console.error(`Failed to get recipe run ${runId}:`, error);
-    return {
-      id: runId,
-      recipeId: "summarize",
-      status: "failed",
-      result: error instanceof Error ? error.message : String(error),
-      createdAt: new Date().toISOString()
-    };
+  const response = await fetcher(`${baseUrl}/api/recipes/runs/${encodeURIComponent(runId)}`);
+  if (!response.ok) {
+    throw new RecipeApiError(`Không thể lấy trạng thái Recipe: HTTP ${response.status}`, response.status);
   }
+
+  const data = await response.json();
+  const noteId = data.result || data.output_note_id || "";
+  const isCompleted = data.status === "completed" || data.status === "PASS" || !!noteId;
+  return {
+    id: data.id || data.run_id || runId,
+    recipeId: data.recipe_id || "summarize",
+    status: data.status === "failed" ? "failed" : (isCompleted ? "completed" : "running"),
+    result: noteId,
+    createdAt: data.created || data.created_at || new Date().toISOString()
+  };
 }
 
 export async function triggerRecipeRun(
@@ -75,43 +77,32 @@ export async function triggerRecipeRun(
   baseUrl: string = getApiBaseUrl(),
   fetcher: typeof fetch = fetch
 ): Promise<RecipeRun> {
-  try {
-    const response = await fetcher(`${baseUrl}/api/recipes/${recipeId}/runs`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        context_pack_id: contextPackId,
-        output: {
-          save_as_note: true,
-          notebook_id: notebookId || undefined,
-        }
-      }),
-    });
+  const response = await fetcher(`${baseUrl}/api/recipes/${encodeURIComponent(recipeId)}/runs`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      context_pack_id: contextPackId,
+      output: {
+        save_as_note: true,
+        notebook_id: notebookId || undefined,
+      }
+    }),
+  });
 
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const data = await response.json();
-    return {
-      id: data.run_id || data.id || `run-${Math.random().toString(36).substr(2, 9)}`,
-      recipeId,
-      status: data.output_note_id ? "completed" : "running",
-      result: data.output_note_id || "",
-      createdAt: new Date().toISOString()
-    };
-  } catch (error) {
-    console.error(`Failed to trigger recipe run for ${recipeId}:`, error);
-    return {
-      id: `failed-${Math.random().toString(36).substr(2, 9)}`,
-      recipeId,
-      status: "failed",
-      result: error instanceof Error ? error.message : String(error),
-      createdAt: new Date().toISOString()
-    };
+  if (!response.ok) {
+    throw new RecipeApiError(`Không thể chạy Recipe AI: HTTP ${response.status}`, response.status);
   }
+
+  const data = await response.json();
+  return {
+    id: data.run_id || data.id || `run-${Math.random().toString(36).substr(2, 9)}`,
+    recipeId,
+    status: data.output_note_id ? "completed" : "running",
+    result: data.output_note_id || "",
+    createdAt: new Date().toISOString()
+  };
 }
 
 export async function getNote(
@@ -119,9 +110,9 @@ export async function getNote(
   baseUrl: string = getApiBaseUrl(),
   fetcher: typeof fetch = fetch
 ): Promise<{ id: string; title: string; content: string }> {
-  const response = await fetcher(`${baseUrl}/api/recipes/notes/${noteId}`);
+  const response = await fetcher(`${baseUrl}/api/recipes/notes/${encodeURIComponent(noteId)}`);
   if (!response.ok) {
-    throw new Error(`HTTP error! status: ${response.status}`);
+    throw new RecipeApiError(`Không thể lấy kết quả Recipe: HTTP ${response.status}`, response.status);
   }
   return await response.json();
 }

@@ -7,6 +7,7 @@ marked uncertainty.
 
 ## Documents
 
+- `00-ai-foundation-for-my-notebook.md`: AI basics, Stack definitions, and End-to-End Case Study.
 - `project-overview.md`: topic, problem, scope, and product intent.
 - `architecture.md`: system architecture and component boundaries.
 - `data-pipeline.md`: ingestion, normalization, chunking, indexing, retrieval,
@@ -17,9 +18,10 @@ marked uncertainty.
 - `privacy-security.md`: local-first privacy, auth, CORS, credential, provider,
   and export safeguards.
 - `report-outline.md`: thesis-report structure.
+- `usecases-dataflows.md`: system use cases, actors, detailed flows, and data flow diagrams (DFD).
 - `changelog.md`: documentation updates and TODOs.
 - `modules/`: per-module implementation notes, including Daily Digest, Evidence
-  Workspace, RAG retrieval/citation, and Agentic Workflows.
+  Workspace, RAG retrieval/citation, Agentic Workflows, and Multi-Agent System.
 
 ## Documentation Rules
 
@@ -30,3 +32,18 @@ marked uncertainty.
   update the relevant document before checkpointing.
 - If evidence is missing, add a TODO to `changelog.md` with the exact file or
   runtime behavior that still needs verification.
+
+## Recommended Reading Order
+
+For thesis committee members and non-AI-specialist reviewers:
+
+1. **`00-ai-foundation-for-my-notebook.md`** — Start here. AI concepts, technology stack, and end-to-end case study.
+2. **`project-overview.md`** — System scope, layered architecture, implementation status table.
+3. **`usecases-dataflows.md`** — All use cases, actors, DFD diagrams, and failure handling.
+4. **`data-pipeline.md`** — Ingestion, chunking, embedding, and data lifecycle.
+5. **`modules/rag-retrieval-citation.md`** — RAG retrieval pipeline and citation validation.
+6. **`model-workflow.md`** — LangChain/LangGraph roles, model call flow, prompt management.
+7. **`modules/agentic-workflows.md`** — LangGraph workflows, state management, SurrealDB checkpointer.
+8. **`modules/multi-agent-system.md`** — Multi-agent Researcher/Critic/Writer architecture.
+9. **`privacy-security.md`** — Local-first privacy design, auth, credential encryption, export safeguards.
+10. **`experiments.md`** — Evaluation plans and known gaps.

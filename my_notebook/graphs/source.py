@@ -49,15 +49,20 @@ async def content_process(state: SourceState) -> dict:
             "ja",
         ],
     )
-    content_state: Dict[str, Any] = state["content_state"]  # type: ignore[assignment]
+    content_state = state["content_state"]
 
-    content_state["url_engine"] = (
-        content_settings.default_content_processing_engine_url or "auto"
-    )
-    content_state["document_engine"] = (
-        content_settings.default_content_processing_engine_doc or "auto"
-    )
-    content_state["output_format"] = "markdown"
+    if isinstance(content_state, dict):
+        content_state["url_engine"] = (
+            content_settings.default_content_processing_engine_url or "auto"
+        )
+        content_state["document_engine"] = (
+            content_settings.default_content_processing_engine_doc or "auto"
+        )
+        content_state["output_format"] = "markdown"
+    else:
+        setattr(content_state, "url_engine", content_settings.default_content_processing_engine_url or "auto")
+        setattr(content_state, "document_engine", content_settings.default_content_processing_engine_doc or "auto")
+        setattr(content_state, "output_format", "markdown")
 
     # Add speech-to-text model configuration from Default Models
     try:
@@ -66,8 +71,12 @@ async def content_process(state: SourceState) -> dict:
         if defaults.default_speech_to_text_model:
             stt_model = await Model.get(defaults.default_speech_to_text_model)
             if stt_model:
-                content_state["audio_provider"] = stt_model.provider
-                content_state["audio_model"] = stt_model.name
+                if isinstance(content_state, dict):
+                    content_state["audio_provider"] = stt_model.provider
+                    content_state["audio_model"] = stt_model.name
+                else:
+                    setattr(content_state, "audio_provider", stt_model.provider)
+                    setattr(content_state, "audio_model", stt_model.name)
                 logger.debug(
                     f"Using speech-to-text model: {stt_model.provider}/{stt_model.name}"
                 )

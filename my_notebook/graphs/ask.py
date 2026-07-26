@@ -10,8 +10,10 @@ from pydantic import BaseModel, Field
 from typing_extensions import TypedDict
 
 from my_notebook.ai.provision import provision_langchain_model
+from my_notebook.ai.safety import enforce_model_call_policy
 from my_notebook.domain.notebook import vector_search
 from my_notebook.exceptions import OpenNotebookError
+from my_notebook.utils.citations import validate_citations
 from my_notebook.utils.error_classifier import classify_error
 from my_notebook.utils.text_utils import clean_thinking_content, extract_text_content
 
@@ -44,6 +46,7 @@ class ThreadState(TypedDict):
     question: str
     strategy: Strategy
     answers: Annotated[list, operator.add]
+    context_ids: Annotated[list, operator.add]
     final_answer: str
 
 
@@ -55,39 +58,14 @@ async def call_model_with_messages(state: ThreadState, config: RunnableConfig) -
         )
         model_id = config.get("configurable", {}).get("strategy_model")
 
-        # Determine model provider mode
-        provider_mode = "local"
-        actual_model_id = model_id
-        if not actual_model_id:
-            try:
-                from my_notebook.ai.models import model_manager
-                defaults = await model_manager.get_defaults()
-                actual_model_id = defaults.default_tools_model or defaults.default_chat_model
-            except Exception:
-                pass
-
-        if actual_model_id:
-            try:
-                from my_notebook.ai.models import Model
-                model_obj = await Model.get(actual_model_id)
-                if model_obj:
-                    prov = model_obj.provider.lower()
-                    if prov in ("openai", "anthropic", "google", "groq", "mistral", "deepseek", "xai", "openrouter"):
-                        provider_mode = "external"
-                    elif prov in ("ollama", "lm_studio", "local"):
-                        provider_mode = "local"
-                    else:
-                        provider_mode = "private-lan"
-            except Exception:
-                pass
-
-        if provider_mode == "external":
-            from loguru import logger
-            from my_notebook.utils.privacy_scan import scan_text_for_privacy, redact_text_for_privacy
-            scan_report = scan_text_for_privacy(system_prompt)
-            if not scan_report["safe"]:
-                logger.warning("Phát hiện thông tin nhạy cảm trong entry prompt của ask graph. Tiến hành che mờ (Redaction).")
-                system_prompt = redact_text_for_privacy(system_prompt)
+        await enforce_model_call_policy(
+            text=system_prompt,
+            model_id=model_id,
+            destination="graph:ask",
+            context_items=state.get("context_ids", state.get("ids", [])),
+            default_type="tools",
+            persist_report=False,
+        )
 
         model = await provision_langchain_model(
             system_prompt,
@@ -140,39 +118,14 @@ async def provide_answer(state: SubGraphState, config: RunnableConfig) -> dict:
         system_prompt = Prompter(prompt_template="ask/query_process").render(data=payload)  # type: ignore[arg-type]
         model_id = config.get("configurable", {}).get("answer_model")
 
-        # Determine model provider mode
-        provider_mode = "local"
-        actual_model_id = model_id
-        if not actual_model_id:
-            try:
-                from my_notebook.ai.models import model_manager
-                defaults = await model_manager.get_defaults()
-                actual_model_id = defaults.default_tools_model or defaults.default_chat_model
-            except Exception:
-                pass
-
-        if actual_model_id:
-            try:
-                from my_notebook.ai.models import Model
-                model_obj = await Model.get(actual_model_id)
-                if model_obj:
-                    prov = model_obj.provider.lower()
-                    if prov in ("openai", "anthropic", "google", "groq", "mistral", "deepseek", "xai", "openrouter"):
-                        provider_mode = "external"
-                    elif prov in ("ollama", "lm_studio", "local"):
-                        provider_mode = "local"
-                    else:
-                        provider_mode = "private-lan"
-            except Exception:
-                pass
-
-        if provider_mode == "external":
-            from loguru import logger
-            from my_notebook.utils.privacy_scan import scan_text_for_privacy, redact_text_for_privacy
-            scan_report = scan_text_for_privacy(system_prompt)
-            if not scan_report["safe"]:
-                logger.warning("Phát hiện thông tin nhạy cảm trong query_process prompt của ask graph. Tiến hành che mờ (Redaction).")
-                system_prompt = redact_text_for_privacy(system_prompt)
+        await enforce_model_call_policy(
+            text=system_prompt,
+            model_id=model_id,
+            destination="graph:ask",
+            context_items=state.get("context_ids", state.get("ids", [])),
+            default_type="tools",
+            persist_report=False,
+        )
 
         model = await provision_langchain_model(
             system_prompt,
@@ -182,7 +135,10 @@ async def provide_answer(state: SubGraphState, config: RunnableConfig) -> dict:
         )
         ai_message = await model.ainvoke(system_prompt)
         ai_content = extract_text_content(ai_message.content)
-        return {"answers": [clean_thinking_content(ai_content)]}
+        return {
+            "answers": [clean_thinking_content(ai_content)],
+            "context_ids": ids,
+        }
     except OpenNotebookError:
         raise
     except Exception as e:
@@ -195,39 +151,14 @@ async def write_final_answer(state: ThreadState, config: RunnableConfig) -> dict
         system_prompt = Prompter(prompt_template="ask/final_answer").render(data=state)  # type: ignore[arg-type]
         model_id = config.get("configurable", {}).get("final_answer_model")
 
-        # Determine model provider mode
-        provider_mode = "local"
-        actual_model_id = model_id
-        if not actual_model_id:
-            try:
-                from my_notebook.ai.models import model_manager
-                defaults = await model_manager.get_defaults()
-                actual_model_id = defaults.default_tools_model or defaults.default_chat_model
-            except Exception:
-                pass
-
-        if actual_model_id:
-            try:
-                from my_notebook.ai.models import Model
-                model_obj = await Model.get(actual_model_id)
-                if model_obj:
-                    prov = model_obj.provider.lower()
-                    if prov in ("openai", "anthropic", "google", "groq", "mistral", "deepseek", "xai", "openrouter"):
-                        provider_mode = "external"
-                    elif prov in ("ollama", "lm_studio", "local"):
-                        provider_mode = "local"
-                    else:
-                        provider_mode = "private-lan"
-            except Exception:
-                pass
-
-        if provider_mode == "external":
-            from loguru import logger
-            from my_notebook.utils.privacy_scan import scan_text_for_privacy, redact_text_for_privacy
-            scan_report = scan_text_for_privacy(system_prompt)
-            if not scan_report["safe"]:
-                logger.warning("Phát hiện thông tin nhạy cảm trong final_answer prompt của ask graph. Tiến hành che mờ (Redaction).")
-                system_prompt = redact_text_for_privacy(system_prompt)
+        await enforce_model_call_policy(
+            text=system_prompt,
+            model_id=model_id,
+            destination="graph:ask",
+            context_items=state.get("context_ids", state.get("ids", [])),
+            default_type="tools",
+            persist_report=False,
+        )
 
         model = await provision_langchain_model(
             system_prompt,
@@ -236,8 +167,20 @@ async def write_final_answer(state: ThreadState, config: RunnableConfig) -> dict
             max_tokens=2000,
         )
         ai_message = await model.ainvoke(system_prompt)
-        final_content = extract_text_content(ai_message.content)
-        return {"final_answer": clean_thinking_content(final_content)}
+        final_content = clean_thinking_content(extract_text_content(ai_message.content))
+        validation = validate_citations(
+            final_content, state.get("context_ids", []), require_citations=True
+        )
+        if validation.status != "PASS":
+            raise ValueError(
+                "Ask output failed citation integrity validation: "
+                + "; ".join(validation.warnings)
+            )
+        return {
+            "final_answer": final_content,
+            "citations": list(validation.valid),
+            "citation_status": validation.status,
+        }
     except OpenNotebookError:
         raise
     except Exception as e:

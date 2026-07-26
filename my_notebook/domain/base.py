@@ -104,6 +104,8 @@ class ObjectModel(BaseModel):
         if not id:
             raise InvalidInputError("ID cannot be empty")
         try:
+            import urllib.parse
+            id = urllib.parse.unquote(id)
             # Get the table name from the ID (everything before the first colon)
             table_name = id.split(":")[0] if ":" in id else id
 

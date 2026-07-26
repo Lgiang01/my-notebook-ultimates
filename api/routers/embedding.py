@@ -1,0 +1,112 @@
+from fastapi import APIRouter, HTTPException
+from loguru import logger
+
+from api.command_service import CommandService
+from api.models import EmbedRequest, EmbedResponse
+from my_notebook.ai.models import model_manager
+from my_notebook.domain.notebook import Note, Source
+
+router = APIRouter()
+
+
+@router.post("/embed", response_model=EmbedResponse)
+async def embed_content(embed_request: EmbedRequest):
+    """Embed content for vector search."""
+    try:
+        # Check if embedding model is available
+        if not await model_manager.get_embedding_model():
+            raise HTTPException(
+                status_code=400,
+                detail="No embedding model configured. Please configure one in the Models section.",
+            )
+
+        item_id = embed_request.item_id
+        item_type = embed_request.item_type.lower()
+
+        # Validate item type
+        if item_type not in ["source", "note"]:
+            raise HTTPException(
+                status_code=400, detail="Item type must be either 'source' or 'note'"
+            )
+
+        # Branch based on processing mode
+        if embed_request.async_processing:
+            # ASYNC PATH: Submit command for background processing
+            logger.info(f"Using async processing for {item_type} {item_id}")
+
+            try:
+                # Import commands to ensure they're registered
+                import commands.embedding_commands  # noqa: F401
+
+                # Submit type-specific command
+                if item_type == "source":
+                    command_name = "embed_source"
+                    command_input = {"source_id": item_id}
+                else:  # note
+                    command_name = "embed_note"
+                    command_input = {"note_id": item_id}
+
+                command_id = await CommandService.submit_command_job(
+                    "my_notebook",
+                    command_name,
+                    command_input,
+                )
+
+                logger.info(f"Submitted async {command_name} command: {command_id}")
+
+                return EmbedResponse(
+                    success=True,
+                    message="Embedding queued for background processing",
+                    item_id=item_id,
+                    item_type=item_type,
+                    command_id=command_id,
+                )
+
+            except Exception as e:
+                logger.error(f"Failed to submit async embedding command: {e}")
+                raise HTTPException(
+                    status_code=500,
+                    detail="The requested operation could not be completed.",
+                )
+
+        else:
+            # DOMAIN MODEL PATH: Submit job via domain model convenience methods
+            logger.info(f"Using domain model path for {item_type} {item_id}")
+
+            command_id = None
+
+            # Get the item and submit embedding job
+            if item_type == "source":
+                source_item = await Source.get(item_id)
+                if not source_item:
+                    raise HTTPException(status_code=404, detail="Source not found")
+
+                command_id = await source_item.vectorize()
+                message = "Source embedding job submitted"
+
+            elif item_type == "note":
+                note_item = await Note.get(item_id)
+                if not note_item:
+                    raise HTTPException(status_code=404, detail="Note not found")
+
+                command_id = await note_item.save()
+                message = "Note embedding job submitted"
+
+            return EmbedResponse(
+                success=True,
+                message=message,
+                item_id=item_id,
+                item_type=item_type,
+                command_id=command_id,
+            )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Error embedding {embed_request.item_type} {embed_request.item_id}: {str(e)}"
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="The requested operation could not be completed.",
+        )

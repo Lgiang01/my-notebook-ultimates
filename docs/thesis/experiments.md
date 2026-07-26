@@ -56,92 +56,27 @@ Mỗi câu hỏi phải có đáp án chuẩn và nguồn chứng minh.
 | Câu hỏi gây nhiễu/đánh lừa | 5-8 | Kiểm tra kháng ảo giác và không bịa citation. |
 | Câu hỏi video/audio có timestamp | 3-7 | Kiểm tra mapping transcript -> chunk -> timestamp. |
 
-## 3. Kịch bản đánh giá
+## 3. Các Chỉ số Đánh giá Thực nghiệm (Evaluation Metrics)
 
-### 3.1. Hallucination resistance
+Để đảm bảo tính khoa học và toàn diện của báo cáo khóa luận, quá trình đánh giá được chia thành các nhóm chỉ số định lượng cụ thể. Bảng dưới đây định nghĩa các metric sẽ được đo lường:
 
-Mục tiêu: đo tỷ lệ câu trả lời chứa claim không có trong context.
+| Nhóm đánh giá | Chỉ số cần đo lường | Mục tiêu / Giải thích |
+| --- | --- | --- |
+| **Ingestion (Nạp liệu)** | Số file xử lý thành công; Thời gian extract; Tỷ lệ lỗi OCR/Parser | Đánh giá độ ổn định của pipeline đọc file và cào dữ liệu thô. |
+| **Chunking (Cắt khúc)** | Số chunk/file; Token trung bình/chunk; Mức độ Overlap | Đo lường tính tối ưu của thuật toán Token-aware chunking. |
+| **Retrieval (Truy xuất)** | Hit@K, MRR (Mean Reciprocal Rank), Precision@K | Đánh giá khả năng tìm đúng chunk chứa thông tin trả lời. |
+| **RAG Answer (Trả lời)** | Faithfulness (Độ trung thực); Answer Relevance (Độ liên quan); Hallucination Rate (Tỷ lệ ảo giác) | Đo lường chất lượng câu trả lời của LLM so với chứng cứ và câu hỏi. |
+| **Citation (Trích dẫn)** | Citation presence rate; Invalid citation rate | Đánh giá việc LLM có gắn thẻ nguồn không, và tỷ lệ thẻ bịa đặt/không khớp. |
+| **Local Performance** | Latency p50/p95; Tokens/sec; RAM/VRAM sử dụng | Đo lường độ trễ và khả năng chịu tải trên cấu hình máy cá nhân. |
+| **Workflow (Điều phối)** | Completion rate; Timeout rate; Schema parse success | Đánh giá độ ổn định của LangGraph và khả năng parse JSON của model. |
+| **Privacy (Bảo mật)** | Số secret bị phát hiện; False positive / False negative | Đánh giá độ chính xác của lớp Privacy Gate trong việc chặn rò rỉ dữ liệu. |
 
-Cách làm:
+### 3.1. Phân tích Rủi ro Fallback Retrieval
 
-1. Chọn các câu hỏi mà tài liệu không chứa đáp án.
-2. Yêu cầu hệ thống trả lời chỉ dựa trên tài liệu.
-3. Chấm xem model có từ chối đúng hay tự bịa.
-
-Chỉ số:
-
-- `unsupported_claim_rate`;
-- `correct_refusal_rate`;
-- `over-answer_rate`.
-
-### 3.2. Citation accuracy
-
-Mục tiêu: kiểm tra citation có trỏ đúng nguồn chứng minh không.
-
-Cách làm:
-
-1. Với mỗi câu hỏi, xác định `required_sources`.
-2. Chạy Ask/Chat.
-3. Parse citation từ answer.
-4. So sánh citation với ground truth.
-
-Chỉ số:
-
-- `citation_precision = citation đúng / tổng citation được sinh`;
-- `citation_recall = nguồn bắt buộc được trích / tổng nguồn bắt buộc`;
-- `invalid_citation_rate = citation không nằm trong context / tổng citation`;
-- `page_or_timestamp_accuracy` nếu có metadata vị trí.
-
-### 3.3. Retrieval quality
-
-Mục tiêu: đo retrieval có lấy đúng chunk trước khi gọi LLM không.
-
-Cách làm:
-
-1. Tạo query embedding cho từng câu hỏi.
-2. Gọi vector search/text search/hybrid nếu đã triển khai.
-3. Kiểm tra chunk đúng có nằm trong top K không.
-
-Chỉ số:
-
-- Hit Rate@1, Hit Rate@5, Hit Rate@10;
-- Mean Reciprocal Rank (MRR);
-- vector search latency p50/p95;
-- fallback rate khi retrieval lỗi hoặc rỗng.
-
-### 3.4. Practical performance
-
-Mục tiêu: đo hệ thống có đủ mượt trên máy local không.
-
-Nhóm chỉ số cần đo:
-
-| Nhóm | Chỉ số |
-| --- | --- |
-| Ingestion | giây/trang PDF, giây/MB text, tỷ lệ extraction thành công. |
-| Embedding | ms/chunk, chunks/phút, lỗi dimension mismatch. |
-| Retrieval | vector search ms, text search ms, top K latency. |
-| Generation | tokens/second, time-to-first-token nếu có streaming, tổng thời gian answer. |
-| Recipe | thời gian tạo context pack, thời gian run recipe, timeout rate. |
-| Tài nguyên | RAM peak, VRAM peak, CPU utilization, số lần OOM/timeout. |
-
-### 3.5. Privacy and security behavior
-
-Mục tiêu: kiểm tra privacy gate có chặn đúng và export có làm sạch dữ liệu.
-
-Test case nên bao gồm:
-
-- API key giả giống thật;
-- token thật đã được vô hiệu hóa nếu cần kiểm thử;
-- password/path/email/phone;
-- note bình thường không chứa secret;
-- export có/không có AI trace.
-
-Chỉ số:
-
-- true positive/false positive của privacy scan;
-- redaction correctness;
-- số lỗi export bị chặn đúng;
-- không ghi secret thô vào log.
+Khi đánh giá nhóm **Retrieval** và **RAG Answer**, hệ thống cần đặc biệt chú ý đến cơ chế **Fallback Retrieval**. Khi truy vấn vector trả về kết quả rỗng (do lỗi model hoặc không khớp ngưỡng), hệ thống có thể lùi về lấy các ghi chú/tài liệu gần nhất.
+- **Lợi ích:** Giúp UX không bị "lỗi trắng", workflow tiếp tục chạy.
+- **Rủi ro:** Làm tăng tỷ lệ *Hallucination* (do ngữ cảnh không liên quan bị nhồi vào prompt) và làm giảm *Citation precision*.
+- **Hành động đo lường:** Cần log rõ tham số `retrieval_mode = vector | selected | fallback` để phân lập kết quả. Hệ thống cần hiển thị cảnh báo "retrieval fallback mode" trên UI để người dùng nhận biết chất lượng câu trả lời có thể bị giảm.
 
 ## 4. Thiết lập môi trường đo
 
