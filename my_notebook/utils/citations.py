@@ -29,7 +29,13 @@ def validate_citations(
     require_citations: bool,
     insufficient_evidence: bool = False,
 ) -> CitationValidation:
-    """Validate model-produced citation IDs against supplied context IDs."""
+    """Xác minh tính đúng đắn và toàn vẹn của thẻ trích dẫn nguồn (Citation Validation).
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L33-L34]: Đọc danh sách ID được phép và dùng extract_citations() bóc tách toàn bộ mã trích dẫn dạng `[source:...]` hoặc `[note:...]`.
+    - [L35-L36]: Phân loại trích dẫn hợp lệ (valid) và trích dẫn giả mạo/ngoài ngữ cảnh (invalid).
+    - [L39-L50]: Đánh giá trạng thái kết quả (PASS / WARNING / FAIL). Nếu thiếu trích dẫn khi require_citations=True sẽ ném lỗi trạng thái FAIL.
+    """
     allowed = frozenset(str(item_id) for item_id in allowed_ids)
     extracted = extract_citations(text)
     valid = tuple(item_id for item_id in extracted if item_id in allowed)

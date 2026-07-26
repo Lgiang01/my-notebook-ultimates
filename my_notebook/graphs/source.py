@@ -1,3 +1,13 @@
+"""
+my_notebook/graphs/source.py
+-----------------------------
+Luồng LangGraph xử lý Ingest tài liệu (Source Ingestion Pipeline):
+1. content_process: Trích xuất nội dung từ URL, PDF, TXT, YouTube (STT/subtitles).
+2. save_source: Lưu dữ liệu vào SurrealDB và tự động vectorize (embedding) nếu bật.
+3. trigger_transformations: Kích hoạt các công thức biến đổi (AI Transformation) song song.
+4. transform_content: Thực thi biến đổi tạo insights tóm tắt/tri thức bổ sung cho tài liệu.
+"""
+
 import operator
 from typing import Any, Dict, List, Optional
 
@@ -17,6 +27,7 @@ from my_notebook.graphs.transformation import graph as transform_graph
 
 
 class SourceState(TypedDict):
+    """Trạng thái luồng xử lý tài liệu nguồn trong LangGraph."""
     content_state: ProcessSourceState
     apply_transformations: List[Transformation]
     source_id: str
@@ -27,11 +38,20 @@ class SourceState(TypedDict):
 
 
 class TransformationState(TypedDict):
+    """Trạng thái thực thi một phép biến đổi (Transformation) cụ thể trên tài liệu."""
     source: Source
     transformation: Transformation
 
 
 async def content_process(state: SourceState) -> dict:
+    """Node 1: Trích xuất nội dung thô và transcript âm thanh/video từ tài liệu nguồn.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L48-L64]: Cấu hình ContentSettings mặc định (document_engine="auto", url_engine="auto", output_format="markdown").
+    - [L80-L98]: Nạp mô hình Speech-to-Text (STT) mặc định để xử lý tập tin âm thanh hoặc YouTube video.
+    - [L100]: Gọi extract_content() trích xuất văn bản thô từ URL / File PDF / STT.
+    - [L102-L115]: Kiểm tra văn bản rỗng & đưa ra cảnh báo cụ thể với video YouTube không có phụ đề.
+    """
     content_settings = ContentSettings(
         default_content_processing_engine_doc="auto",
         default_content_processing_engine_url="auto",
@@ -104,6 +124,13 @@ async def content_process(state: SourceState) -> dict:
 
 
 async def save_source(state: SourceState) -> dict:
+    """Node 2: Cập nhật thông tin tài liệu vào SurrealDB và tự động thực hiện Vectorize (Embedding).
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L124-L126]: Đọc đối tượng Source từ CSDL SurrealDB qua source_id.
+    - [L128-L136]: Cập nhật Asset URL/filepath, full_text và lưu vào SurrealDB.
+    - [L138-L145]: Nếu state["embed"]=True và văn bản không rỗng -> Gọi source.vectorize() thực hiện chunking & HNSW embedding.
+    """
     content_state = state["content_state"]
 
     # Get existing source using the provided source_id
@@ -134,6 +161,12 @@ async def save_source(state: SourceState) -> dict:
 
 
 def trigger_transformations(state: SourceState, config: RunnableConfig) -> List[Send]:
+    """Conditional Edge: Điều phối phân tán (Map/Send) các công thức biến đổi (Transformations) chạy song song.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L152-L153]: Nếu danh sách apply_transformations rỗng -> Trả về array rỗng để kết thúc graph.
+    - [L158-L168]: Trả về danh sách đối tượng Send("transform_content", TransformationState) để LangGraph tự động Map-Reduce chạy song song các phép biến đổi.
+    """
     if len(state["apply_transformations"]) == 0:
         return []
 
@@ -153,6 +186,7 @@ def trigger_transformations(state: SourceState, config: RunnableConfig) -> List[
 
 
 async def transform_content(state: TransformationState) -> Optional[dict]:
+    """Node 3: Thực thi subgraph biến đổi AI (tóm tắt/rút trích insight) và lưu kết quả vào source."""
     source = state["source"]
     content = source.full_text
     if not content:
@@ -174,15 +208,15 @@ async def transform_content(state: TransformationState) -> Optional[dict]:
     }
 
 
-# Create and compile the workflow
+# Khởi tạo và bien dịch LangGraph Workflow cho Ingestion Pipeline
 workflow = StateGraph(SourceState)
 
-# Add nodes
+# Thêm các nodes xử lý
 workflow.add_node("content_process", content_process)
 workflow.add_node("save_source", save_source)
 workflow.add_node("transform_content", transform_content)
 
-# Define the graph edges
+# ĐỊnh nghĩa luồng điều khiển (Edges)
 workflow.add_edge(START, "content_process")
 workflow.add_edge("content_process", "save_source")
 workflow.add_conditional_edges(
@@ -190,5 +224,5 @@ workflow.add_conditional_edges(
 )
 workflow.add_edge("transform_content", END)
 
-# Compile the graph
+# Compile graph để sẵn sàng thực thi
 source_graph = workflow.compile()

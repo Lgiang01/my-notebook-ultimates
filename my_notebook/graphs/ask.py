@@ -1,3 +1,13 @@
+"""
+my_notebook/graphs/ask.py
+--------------------------
+Luồng LangGraph RAG Ask (Q&A chuyên sâu đa bước):
+1. call_model_with_messages (Strategy Planning): Phân tích câu hỏi người dùng, lập kế hoạch tìm kiếm (tạo danh sách câu truy vấn con Search Strategy).
+2. trigger_queries (Conditional Fan-out): Phân phối (Send) các truy vấn con đến node provide_answer để tìm kiếm vector song song.
+3. provide_answer (Vector Search & Extraction): Thực thi vector search trên SurrealDB, tìm các đoạn tri thức phù hợp và rút trích câu trả lời cho từng truy vấn con.
+4. write_final_answer (Synthesis & Citation Validation): Tổng hợp toàn bộ câu trả lời con thành đáp án cuối cùng, kiểm tra nghiêm ngặt tính hợp lệ của trích dẫn nguồn (citation validation).
+"""
+
 import operator
 from typing import Annotated, List
 
@@ -19,6 +29,7 @@ from my_notebook.utils.text_utils import clean_thinking_content, extract_text_co
 
 
 class SubGraphState(TypedDict):
+    """Trạng thái của truy vấn con (sub-query) trong quá trình thực thi RAG song song."""
     question: str
     term: str
     instructions: str
@@ -28,6 +39,7 @@ class SubGraphState(TypedDict):
 
 
 class Search(BaseModel):
+    """Model đại diện cho một thuật ngữ tìm kiếm kèm chỉ thị trích xuất thông tin."""
     term: str
     instructions: str = Field(
         description="Tell the answering LLM what information you need extracted from this search"
@@ -35,6 +47,7 @@ class Search(BaseModel):
 
 
 class Strategy(BaseModel):
+    """Kế hoạch/Chiến lược tìm kiếm RAG chứa lập luận và danh sách tối đa 5 truy vấn con."""
     reasoning: str
     searches: List[Search] = Field(
         default_factory=list,
@@ -43,6 +56,7 @@ class Strategy(BaseModel):
 
 
 class ThreadState(TypedDict):
+    """Trạng thái tổng thể của luồng LangGraph Ask."""
     question: str
     strategy: Strategy
     answers: Annotated[list, operator.add]
@@ -51,6 +65,14 @@ class ThreadState(TypedDict):
 
 
 async def call_model_with_messages(state: ThreadState, config: RunnableConfig) -> dict:
+    """Node 1: Phân tích câu hỏi và sinh chiến lược lập kế hoạch tìm kiếm tri thức (Strategy Planning).
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L70-L73]: Nạp Jinja2 template `ask/entry` và Pydantic Strategy OutputParser.
+    - [L76-L83]: Gọi enforce_model_call_policy() kiểm tra an toàn dữ liệu trước khi gửi sang LLM.
+    - [L85-L93]: Gọi LLM sinh chiến lược truy vấn con theo định dạng JSON.
+    - [L95-L100]: Làm sạch thẻ suy luận `<think>` qua clean_thinking_content() và parse ra đối tượng Strategy.
+    """
     try:
         parser = PydanticOutputParser(pydantic_object=Strategy)
         system_prompt = Prompter(prompt_template="ask/entry", parser=parser).render(  # type: ignore[arg-type]
@@ -93,6 +115,11 @@ async def call_model_with_messages(state: ThreadState, config: RunnableConfig) -
 
 
 async def trigger_queries(state: ThreadState, config: RunnableConfig):
+    """Conditional Edge: Phân phối (Send) các truy vấn con đến node provide_answer để chạy RAG vector search song song.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L112-L121]: Tạo mảng các đối tượng Send("provide_answer", SubGraphState) tương ứng với từng tìm kiếm con để LangGraph tự động chạy song song.
+    """
     return [
         Send(
             "provide_answer",
@@ -107,6 +134,13 @@ async def trigger_queries(state: ThreadState, config: RunnableConfig):
 
 
 async def provide_answer(state: SubGraphState, config: RunnableConfig) -> dict:
+    """Node 2: Thực hiện vector search 10 đoạn tương đồng nhất cho từng câu truy vấn con và dùng LLM rút trích câu trả lời ngắn.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L129-L134]: Gọi vector_search(state["term"], 10) thực hiện Cosine similarity search trên SurrealDB.
+    - [L135-L145]: Render prompt `ask/query_process` và kiểm tra Privacy Gate policy.
+    - [L147-L158]: Gọi LLM rút trích câu trả lời con và thu thập tập hợp context_ids (source chunk IDs).
+    """
     try:
         payload = state
         results = await vector_search(state["term"], 10, True, True)
@@ -147,6 +181,12 @@ async def provide_answer(state: SubGraphState, config: RunnableConfig) -> dict:
 
 
 async def write_final_answer(state: ThreadState, config: RunnableConfig) -> dict:
+    """Node 3: Tổng hợp kết quả từ tất cả câu trả lời con và xác minh trích dẫn nguồn (Citation Validation).
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L169-L186]: Render template `ask/final_answer` chứa toàn bộ câu trả lời con và gọi LLM sinh tổng hợp đáp án cuối cùng.
+    - [L189-L196]: Gọi validate_citations() xác minh bắt buộc tất cả ID trích dẫn phải nằm trong danh sách context_ids hợp lệ.
+    """
     try:
         system_prompt = Prompter(prompt_template="ask/final_answer").render(data=state)  # type: ignore[arg-type]
         model_id = config.get("configurable", {}).get("final_answer_model")
@@ -188,6 +228,7 @@ async def write_final_answer(state: ThreadState, config: RunnableConfig) -> dict
         raise error_class(user_message) from e
 
 
+# Xây dựng và biên dịch LangGraph cho luồng RAG Ask
 agent_state = StateGraph(ThreadState)
 agent_state.add_node("agent", call_model_with_messages)
 agent_state.add_node("provide_answer", provide_answer)

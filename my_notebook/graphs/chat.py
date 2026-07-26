@@ -1,3 +1,11 @@
+"""
+my_notebook/graphs/chat.py
+---------------------------
+Luồng LangGraph RAG Chat (Hội thoại có trạng thái bộ nhớ):
+1. call_model_with_messages: Tiếp nhận ngữ cảnh notebook/nguồn tài liệu, gọi LLM xử lý chat và loại bỏ thẻ suy luận <think>.
+2. SurrealDBSaver: Lưu trữ và phục hồi bộ nhớ hội thoại theo thread_id trực tiếp trong SurrealDB.
+"""
+
 import asyncio
 from typing import Annotated, Optional
 
@@ -18,6 +26,7 @@ from my_notebook.utils.text_utils import clean_thinking_content, extract_text_co
 
 
 class ThreadState(TypedDict):
+    """Trạng thái phiên hội thoại Chat bao gồm danh sách tin nhắn và ngữ cảnh Notebook."""
     messages: Annotated[list, add_messages]
     notebook: Optional[Notebook]
     context: Optional[str]
@@ -26,6 +35,14 @@ class ThreadState(TypedDict):
 
 
 async def call_model_with_messages(state: ThreadState, config: RunnableConfig) -> dict:
+    """Node duy nhất: Thực thi lời gọi mô hình AI Chat kèm kiểm tra chính sách an toàn bảo mật dữ liệu.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L40-L44]: Render Jinja2 system prompt `chat/system` và đóng gói toàn bộ lịch sử hội thoại `messages`.
+    - [L46-L52]: Gọi enforce_model_call_policy() kiểm tra an ninh dữ liệu trước khi gửi request tới LLM.
+    - [L54-L58]: Khởi tạo mô hình bất đồng bộ và thực thi model.ainvoke(payload).
+    - [L60-L64]: Sử dụng clean_thinking_content() loại bỏ thẻ suy luận `<think>` trước khi trả về kết quả lưu vào bộ nhớ.
+    """
     try:
         system_prompt = Prompter(prompt_template="chat/system").render(data=state)  # type: ignore[arg-type]
         payload = [SystemMessage(content=system_prompt)] + state.get("messages", [])
@@ -60,8 +77,10 @@ async def call_model_with_messages(state: ThreadState, config: RunnableConfig) -
         raise error_class(user_message) from e
 
 
+# Bộ lưu trữ checkpoint trạng thái hội thoại trên SurrealDB
 memory = SurrealDBSaver()
 
+# Xây dựng và biên dịch graph Chat có checkpointer
 agent_state = StateGraph(ThreadState)
 agent_state.add_node("agent", call_model_with_messages)
 agent_state.add_edge(START, "agent")

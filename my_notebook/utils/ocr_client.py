@@ -1,16 +1,26 @@
-# my_notebook/utils/ocr_client.py
+"""
+my_notebook/utils/ocr_client.py
+--------------------------------
+Client HTTP tương tác với Google Colab GPU Server qua Ngrok:
+- Chuyên nhận hình ảnh sơ đồ/tài liệu OCR phức tạp và câu hỏi từ client.
+- Đẩy dữ liệu lên GPU Server để xử lý PaddleOCR + Qwen RAG-OCR và trả về kết quả cấu trúc JSON.
+"""
+
 import os
 import httpx
 from my_notebook.config import get_settings
 
+
 class ColabGPUClient:
+    """Client giao tiếp với Google Colab GPU backend cho bài toán RAG-OCR."""
+
     def __init__(self):
         # Gọi hàm lấy cấu hình chuẩn xác từ hệ thống
         self.settings = get_settings()
         self.base_url = self.settings.colab_ngrok_url
 
     async def process_rag_ocr(self, image_path: str, question: str) -> dict:
-        """Gửi file ảnh và câu hỏi lên Google Colab để chạy PaddleOCR + Qwen trên GPU"""
+        """Gửi file ảnh và câu hỏi lên Google Colab để chạy PaddleOCR + Qwen trên GPU."""
         if not self.base_url:
             raise ValueError("Cấu hình COLAB_NGROK_URL chưa được thiết lập trong file .env")
 

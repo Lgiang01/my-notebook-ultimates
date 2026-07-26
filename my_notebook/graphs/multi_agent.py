@@ -72,6 +72,12 @@ def _role_prompt(state: MultiAgentState, role: str) -> str:
 
 
 async def research(state: MultiAgentState, config: RunnableConfig) -> dict[str, str]:
+    """Node 1 (Researcher): Thu thập bằng chứng tri thức từ ngữ cảnh và soạn bản thảo nghiên cứu ban đầu.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L75-L84]: Đóng gói prompt chứa Objective, Context IDs, Context Text và kiểm tra Privacy Gate policy.
+    - [L86-L89]: Thực thi mô hình LLM với vai trò 'researcher' và làm sạch thẻ suy luận `<think>`.
+    """
     prompt = _role_prompt(state, "researcher")
     await enforce_model_call_policy(
         text=prompt,
@@ -90,6 +96,12 @@ async def research(state: MultiAgentState, config: RunnableConfig) -> dict[str, 
 
 
 async def critique(state: MultiAgentState, config: RunnableConfig) -> dict[str, str]:
+    """Node 2 (Critic): Phê bình bản thảo nghiên cứu, kiểm tra tính đúng đắn của trích dẫn và phát hiện suy diễn sai lệch.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L93-L102]: Đóng gói prompt chứa Objective, Context Text và bản thảo 'research'.
+    - [L104-L107]: Thực thi LLM với vai trò 'critic' để sinh văn bản phản biện, chỉ ra điểm thiếu sót.
+    """
     prompt = _role_prompt(state, "critic")
     await enforce_model_call_policy(
         text=prompt,
@@ -108,6 +120,12 @@ async def critique(state: MultiAgentState, config: RunnableConfig) -> dict[str, 
 
 
 async def write(state: MultiAgentState, config: RunnableConfig) -> dict[str, object]:
+    """Node 3 (Writer): Biên tập bài viết báo cáo khoa học hoàn chỉnh, đảm bảo tuân thủ trích dẫn nguồn.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L130-L142]: Đóng gói prompt tổng hợp chứa Research & Critique.
+    - [L145-L160]: Gọi execute_role() với vai trò 'writer' và validate_citations() xác minh trích dẫn.
+    """
     prompt = _role_prompt(state, "writer")
     await enforce_model_call_policy(
         text=prompt,

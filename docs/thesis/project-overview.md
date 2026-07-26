@@ -20,25 +20,32 @@ Bằng việc ép toàn bộ hệ thống (dữ liệu, vector index, LLM) phả
 3. **Tự động hóa xử lý nội dung:** Áp dụng luồng đồ thị (Stateful Graph) để tự động hóa trích xuất insight, tóm tắt, biến đổi nội dung qua các công thức (Recipes).
 4. **Bảo vệ quyền riêng tư:** Thiết lập các "chốt chặn bảo mật" (Privacy scanner, Safe export) ngay tại biên hệ thống nhằm ngăn chặn dữ liệu rò rỉ khi tương tác với AI.
 
+### 1.2. Các Báo cáo Chuyên đề và Đối sánh Chuyên sâu
+Để cung cấp cái nhìn chi tiết và khoa học nhất về kiến trúc hệ thống, hệ thống tài liệu luận văn bổ sung 3 chuyên đề chuyên sâu gắn liền với mã nguồn thực tế:
+- **[`01-rag-ocr-langgraph-deepdive.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/01-rag-ocr-langgraph-deepdive.md):** Phân tích chuyên sâu RAG Pipeline, OCR Extraction, Ingestion Pipeline và Điều phối Luồng Đồ thị LangGraph.
+- **[`02-ai-generation-podcast-tts.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/02-ai-generation-podcast-tts.md):** Phân tích chi tiết quy trình Sinh văn bản AI (Ask Graph, Context Pack), Sinh tóm tắt (Transformation Graph), Sinh kịch bản Podcast đa phân đoạn và Tổng hợp âm thanh Gemini TTS.
+- **[`03-comparison-notebooklm.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/03-comparison-notebooklm.md):** Báo cáo đối sánh chi tiết giữa My Notebook và Google NotebookLM về mặt kiến trúc, tính quyền riêng tư, chi phí vận hành và khả năng tuỳ biến.
+
 ## 2. Bảng Ánh xạ Kiến thức và Codebase
 
 Báo cáo khóa luận này đánh giá sự thành công thông qua mức độ vận dụng lý thuyết vào thực tế. Dưới đây là bảng tổng hợp các kiến thức/kỹ thuật đã học được áp dụng vào dự án và minh chứng trong codebase:
 
-| Kiến thức/Kỹ thuật | Module thể hiện | Kết quả đã có trong codebase |
+| Kiến thức/Kỹ thuật | Module thể hiện | Kết quả đã có trong codebase & Tài liệu chi tiết |
 | --- | --- | --- |
-| **NLP/Text processing** | `content-core`, source pipeline | Trích xuất văn bản từ nguồn đầu vào, chuẩn hóa và lưu `source.full_text`. |
+| **NLP/Text processing** | `content-core`, source pipeline | Trích xuất văn bản từ nguồn đầu vào, chuẩn hóa và lưu `source.full_text`. ([`01-rag-ocr-langgraph-deepdive.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/01-rag-ocr-langgraph-deepdive.md)) |
 | **Chunking** | Data pipeline / embedding job | Tài liệu được chia nhỏ thành các chunk dựa trên token budget. |
 | **Embedding** | Ollama embedding + `source_embedding` | Chuyển đổi văn bản thành vector, lưu trữ phục vụ retrieval. |
 | **Vector Search** | SurrealDB `fn::vector_search` | Truy xuất các chunk có độ tương đồng ngữ nghĩa với câu hỏi. |
 | **BM25/Text Search** | SurrealDB text index / `fn::text_search` | Hỗ trợ truy vấn chính xác theo keyword hoặc mã số. |
-| **RAG** | Ask/Chat pipeline | Quy trình hỏi đáp: lấy ngữ cảnh → ghép prompt → sinh câu trả lời. |
-| **Context management** | `ContextBuilder` | Ước lượng token và cắt giảm context theo giới hạn của model cục bộ. |
-| **LLM orchestration** | LangChain model adapter | Chuẩn hóa interface gọi mô hình, quản lý prompt template và output parser. |
-| **Workflow orchestration** | LangGraph graphs | Điều phối luồng xử lý nhiều bước có trạng thái (Source/Ask/Recipe Graph). |
-| **Multi-Agent** | `multi_agent_graph` | Phân rã vai trò: Researcher → Critic → Writer để tăng chất lượng và hậu kiểm. |
+| **RAG & Citation** | Ask/Chat pipeline | Quy trình hỏi đáp: lấy ngữ cảnh → ghép prompt → sinh câu trả lời có thẻ trích dẫn `[source:id]`. ([`01-rag-ocr-langgraph-deepdive.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/01-rag-ocr-langgraph-deepdive.md)) |
+| **Context Management** | `ContextPack` & `token_utils` | Ước lượng token và cắt giảm context theo giới hạn của model cục bộ. ([`02-ai-generation-podcast-tts.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/02-ai-generation-podcast-tts.md)) |
+| **LLM Orchestration** | LangChain model adapter & `Prompter` | Chuẩn hóa interface gọi mô hình, quản lý Jinja prompt template và output parser. |
+| **Workflow Orchestration** | LangGraph graphs | Điều phối luồng xử lý nhiều bước có trạng thái (`source_graph`, `ask_graph`, `transformation_graph`). |
+| **Multi-Agent System** | `multi_agent_graph` | Phân rã vai trò: Researcher → Critic → Writer để tăng chất lượng và hậu kiểm. |
+| **Podcast Scripting & TTS** | `podcast_service.py` | Sinh kịch bản thoại JSON qua Jinja templates, tổng hợp audio WAV bằng Google Gemini TTS. ([`02-ai-generation-podcast-tts.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/02-ai-generation-podcast-tts.md)) |
 | **Privacy/Safety** | Privacy Gate, Safe Export | Quét regex chặn secret, redaction (che mờ) thông tin nhạy cảm. |
 | **Traceability** | `RecipeRun`, `AgentWorkflowRun` | Lưu lại trạng thái, đầu ra (Note), và siêu dữ liệu (metadata) nguồn gốc. |
-| **UI evidence workflow** | Evidence Workspace (Frontend) | Giao diện chọn source/note để tạo context pack và chạy recipe trực quan. |
+| **UI Evidence Workflow** | Evidence Workspace (Frontend) | Giao diện chọn source/note để tạo context pack và chạy recipe trực quan. |
 
 ## 3. Kiến trúc hệ thống dạng tầng (Layered Architecture)
 
@@ -51,18 +58,18 @@ flowchart TD
     end
     subgraph API["2. Lớp ứng dụng & Dịch vụ (Application Layer)"]
         B[FastAPI Gateway / REST API Routers / Background Tasks]
-        C[Services: Inbox, ContextPack, Daily Digest, Export, Privacy]
+        C[Services: Inbox, ContextPack, Podcast, Daily Digest, Export, Privacy]
     end
     subgraph WF["3. Lớp điều phối Workflow (Orchestration Layer)"]
-        D[LangGraph: source_graph, ask_graph, personal_agent_graph, multi_agent_graph]
+        D[LangGraph: source_graph, ask_graph, transformation_graph, multi_agent_graph]
     end
     subgraph AB["4. Lớp trừu tượng hóa mô hình (AI Abstraction Layer)"]
-        E[LangChain Client / Local Model Adapters / Prompt Templates]
+        E[LangChain Client / Local Model Adapters / Prompter Jinja Templates]
     end
-    subgraph INF["5. Hạ tầng cục bộ (Local Infrastructure)"]
+    subgraph INF["5. Hạ tầng cục bộ & Synthesis Engine (Local Infrastructure & Engines)"]
         F[(SurrealDB - Vector / Checkpoints)]
         G[Ollama - Local LLM / Embedding Engine]
-        H[Local File Storage / content-core]
+        H[Google Gemini TTS Engine / Audio Artifacts]
     end
 
     A <-->|REST API / SSE| B
@@ -71,8 +78,8 @@ flowchart TD
     D <--> E
     E <--> F
     E <--> G
+    C <--> H
     C <--> F
-    D <--> H
 ```
 
 ## 4. Kết quả đạt được
@@ -92,8 +99,9 @@ Hệ thống đã hiện thực hóa thành công một pipeline xử lý tri th
 - Có prompt grounding yêu cầu mô hình đính kèm citation tag.
 - Có logic trích xuất (extraction) citation tag từ câu trả lời của mô hình.
 
-### 4.3. Kết quả về Workflow AI
-- Đã định nghĩa và thực thi thành công các đồ thị LangGraph: `Source Graph`, `Ask Graph`, `Personal Agent Graph`, `Transformation Graph`, `Multi-Agent Graph`.
+### 4.3. Kết quả về Workflow AI & Podcast Generation
+- Đã định nghĩa và thực thi thành công các đồ thị LangGraph: `Source Graph`, `Ask Graph`, `Transformation Graph`, `Multi-Agent Graph`.
+- Hỗ trợ sinh Podcast đa phân đoạn: Outline -> Transcript (Solo / Multi-speaker) -> Gemini TTS Synthesis (`.wav`).
 - Có lưu metadata (trace) cho từng công việc để phục vụ truy vết dữ liệu (audit).
 
 ### 4.4. Kết quả về Local-first & Safety
@@ -104,8 +112,8 @@ Hệ thống đã hiện thực hóa thành công một pipeline xử lý tri th
 
 ### 4.5. Kết quả về UI/UX
 - Đã triển khai workspace ba cột (Danh sách chứng cứ - Khung Chat/Recipe - Khung Nội dung nguồn).
-- Giao diện cho phép gom nhóm chứng cứ (Context Pack).
-- Hiển thị kết quả (Note), câu trả lời và siêu dữ liệu vết (Trace metadata).
+- Giao diện cho phép gom nhóm chứng cứ (Context Pack) và tạo Podcast trong Studio.
+- Hiển thị kết quả (Note), câu trả lời, trình phát âm thanh (Audio player) và siêu dữ liệu vết (Trace metadata).
 
 ## 5. Phạm vi không thực hiện (Out of Scope)
 Để tập trung minh chứng các kiến thức cốt lõi của khóa luận, hệ thống chủ động không thực hiện các chức năng sau:

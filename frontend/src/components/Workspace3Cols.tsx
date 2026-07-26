@@ -412,6 +412,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
   };
 
   const handleCitationClick = (citationId: string) => {
+    if (!citationId || typeof citationId !== "string") return;
     if (citationId.startsWith("source:")) {
       const src = sources.find(s => s.id === citationId);
       if (src) {
@@ -426,6 +427,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
   };
 
   const getCitationTitle = (citationId: string) => {
+    if (!citationId || typeof citationId !== "string") return "";
     if (citationId.startsWith("source:")) {
       const src = sources.find(s => s.id === citationId);
       return src ? src.title : citationId;
@@ -930,7 +932,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                   {/* Citations block */}
                   {msg.citations && msg.citations.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-1">
-                      {msg.citations.map(cit => (
+                      {msg.citations.filter(Boolean).map(cit => (
                         <div
                           key={cit}
                           onClick={() => handleCitationClick(cit)}

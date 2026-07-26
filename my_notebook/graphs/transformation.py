@@ -22,6 +22,13 @@ class TransformationState(TypedDict):
 
 
 async def run_transformation(state: TransformationState, config: RunnableConfig) -> dict:
+    """Node duy nhất: Thực thi prompt của Transformation biến đổi tri thức và tự động loại bỏ thẻ suy luận <think>.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L32-L44]: Chuẩn bị prompt mẫu từ Transformation template và văn bản đầu vào.
+    - [L47-L54]: Gọi enforce_model_call_policy() kiểm tra an toàn dữ liệu trước khi gửi sang LLM.
+    - [L55-L62]: Gọi mô hình LLM và sử dụng clean_thinking_content() loại bỏ thẻ suy luận `<think>` trước khi ghi nhận kết quả output.
+    """
     source_obj = state.get("source")
     source: Source = source_obj if isinstance(source_obj, Source) else None  # type: ignore[assignment]
     content = state.get("input_text")

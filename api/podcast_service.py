@@ -1,3 +1,13 @@
+"""
+api/podcast_service.py
+-----------------------
+Dịch vụ tạo Podcast và tổng hợp âm thanh đa người đọc (TTS):
+1. create_podcast_episode: Khởi tạo bản ghi Episode podcast và phát tiến trình tạo nội dung chạy nền.
+2. generate_podcast_content_task (Background Task): Quét bảo mật Privacy Gate -> Sinh Outline JSON -> Sinh Kịch bản thoại Multi-speaker Transcript JSON.
+3. generate_episode_audio: Gọi Gemini Text-To-Speech (Google TTS preview model) tổng hợp kịch bản thoại thành tệp âm thanh WAV đa giọng đọc (Kore, Puck, Fenrir...).
+4. get_episode_audio_file: Trả về tệp âm thanh WAV dạng FileResponse cho client.
+"""
+
 import os
 import re
 import json
@@ -112,7 +122,13 @@ def _podcast_structured_chat_model(
     return chat_model, _google_json_response_options(chat_model, response_schema)
 
 def repair_truncated_json(text: str) -> str:
-    """Attempt to repair incomplete/truncated JSON strings by balancing brackets/quotes."""
+    """Tự động sửa lỗi chuỗi JSON bị ngắt hoặc thiếu dấu ngoặc đóng do chạm giới hạn token của LLM.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L129-L133]: Thử parse JSON gốc qua json.loads(); nếu hợp lệ thì trả về ngay.
+    - [L135-L148]: Duyệt ký tự đóng dấu ngoặc kép '"' nếu chuỗi đang bị dở dở trong string.
+    - [L149-L171]: Sử dụng ngăn xếp (Stack) cân bằng các dấu ngoặc '{', '[' chưa đóng và bổ sung dấu '}', ']' ở cuối chuỗi.
+    """
     text = text.strip()
     if not text:
         return text
@@ -163,7 +179,13 @@ def repair_truncated_json(text: str) -> str:
 
 
 def parse_llm_json(content: Any) -> Any:
-    """Safely extract and parse JSON object from LLM response."""
+    """Tự động bóc tách và trích xuất khối JSON từ phản hồi AI (kể cả khi bị lẫn thẻ markdown hoặc thẻ suy luận <think>).
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L189-L191]: Sử dụng clean_thinking_content() lọc bỏ thẻ suy luận `<think>` của DeepSeek/Qwen.
+    - [L190-L198]: Tìm kiếm các khối mã ```json ... ``` bằng Regex và thử decode JSON.
+    - [L200-L216]: Nếu thất bại, sử dụng JSONDecoder.raw_decode() để quét từ vị trí ngoặc '{' hoặc '[' đầu tiên.
+    """
     if isinstance(content, dict):
         return content
 
@@ -333,31 +355,73 @@ def _format_transcript_for_tts(dialogues: list[dict[str, Any]]) -> str:
 
 _VALID_GOOGLE_VOICES = {"Puck", "Charon", "Kore", "Fenrir", "Aoede"}
 
-def _google_speaker_configs(
+def _normalize_dialogues_and_speaker_configs(
     dialogues: list[dict[str, Any]], speaker_profile: dict[str, Any]
-) -> list[dict[str, str]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    profile_speakers = [
+        str(speaker.get("name")).strip()
+        for speaker in speaker_profile.get("speakers", [])
+        if speaker.get("name")
+    ]
+    
     speaker_voices = {
-        str(speaker.get("name")): str(speaker.get("voice_id") or "")
+        str(speaker.get("name")).strip(): str(speaker.get("voice_id") or "")
         for speaker in speaker_profile.get("speakers", [])
         if speaker.get("name")
     }
-    names = list(
+
+    raw_names = list(
         dict.fromkeys(
             str(entry.get("speaker") or "Người dẫn").strip()
             for entry in dialogues
             if str(entry.get("dialogue") or "").strip()
         )
     )
-    if len(names) > 2:
-        raise ValueError("Gemini TTS chỉ hỗ trợ tối đa hai người nói cho mỗi tập.")
 
-    result = []
-    for index, name in enumerate(names):
+    primary_names: list[str] = []
+    for p_name in profile_speakers:
+        if p_name not in primary_names:
+            primary_names.append(p_name)
+        if len(primary_names) == 2:
+            break
+
+    for r_name in raw_names:
+        if r_name not in primary_names:
+            primary_names.append(r_name)
+        if len(primary_names) == 2:
+            break
+
+    if not primary_names:
+        primary_names = ["Người dẫn 1", "Người dẫn 2"]
+
+    speaker_map: dict[str, str] = {}
+    for idx, r_name in enumerate(raw_names):
+        if r_name in primary_names:
+            speaker_map[r_name] = r_name
+        else:
+            speaker_map[r_name] = primary_names[idx % len(primary_names)]
+
+    normalized_dialogues = []
+    for entry in dialogues:
+        orig_speaker = str(entry.get("speaker") or "Người dẫn").strip()
+        mapped_speaker = speaker_map.get(orig_speaker, primary_names[0])
+        dialogue_text = str(entry.get("dialogue") or "").strip()
+        if dialogue_text:
+            normalized_dialogues.append({
+                "speaker": mapped_speaker,
+                "dialogue": dialogue_text
+            })
+
+    speaker_configs = []
+    used_primary = list(dict.fromkeys(entry["speaker"] for entry in normalized_dialogues))[:2]
+    
+    for index, name in enumerate(used_primary):
         voice = speaker_voices.get(name)
         if not voice or voice not in _VALID_GOOGLE_VOICES:
             voice = _DEFAULT_GOOGLE_VOICES[index % len(_DEFAULT_GOOGLE_VOICES)]
-        result.append({"speaker": name, "voice": voice})
-    return result
+        speaker_configs.append({"speaker": name, "voice": voice})
+
+    return normalized_dialogues, speaker_configs
 
 
 async def _build_podcast_context(
@@ -675,7 +739,13 @@ async def generate_episode_audio(episode_id: str) -> Dict[str, Any]:
     if not isinstance(dialogues, list):
         raise ValueError("Kịch bản thoại không hợp lệ.")
 
-    script = _format_transcript_for_tts(dialogues)
+    normalized_dialogues, speaker_configs = _normalize_dialogues_and_speaker_configs(
+        dialogues, ep_data.get("speaker_profile") or {}
+    )
+    if not speaker_configs:
+        raise ValueError("Kịch bản thoại không có người nói hợp lệ.")
+
+    script = _format_transcript_for_tts(normalized_dialogues)
     privacy_scan = scan_text_for_privacy(script)
     if not privacy_scan["safe"]:
         raise SecurityError("Privacy Gate chặn gửi kịch bản có thông tin nhạy cảm tới Gemini TTS.")
@@ -683,9 +753,6 @@ async def generate_episode_audio(episode_id: str) -> Dict[str, Any]:
     await provision_provider_keys("google")
     filename = f"{episode_id.replace(':', '_')}.wav"
     audio_path = Path(PODCASTS_FOLDER) / filename
-    speaker_configs = _google_speaker_configs(dialogues, ep_data.get("speaker_profile") or {})
-    if not speaker_configs:
-        raise ValueError("Kịch bản thoại không có người nói hợp lệ.")
 
     logger.info("Generating Gemini TTS audio for episode {}", episode_id)
     try:

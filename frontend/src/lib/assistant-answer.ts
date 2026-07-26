@@ -14,7 +14,7 @@ export type FormattedAssistantAnswer = {
 };
 
 const CITATION_PATTERN = /\[(?:source|note|insight):[a-zA-Z0-9_\-:]+\]/g;
-const CITATION_ID_PATTERN = /\[((?:source|note|insight):[a-zA-Z0-9_\-:]+)\]/g;
+const CITATION_ID_PATTERN = /(?:source|note|insight):[a-zA-Z0-9_\-:]+/g;
 
 function formatLatexFormula(latex: string): string {
   return latex
@@ -26,8 +26,24 @@ function formatLatexFormula(latex: string): string {
     .trim();
 }
 
-function stripMetaPreambles(text: string): string {
+function cleanRawRecordIdLeaks(text: string): string {
   return text
+    // Remove multi-id bracketed citations e.g. [source:abc, note:def]
+    .replace(/\[\s*(?:source|note|insight):[a-zA-Z0-9_\-:\s,]+\]/gi, "")
+    // Remove standalone bracketed citations e.g. [source:abc]
+    .replace(/\[(?:source|note|insight):[a-zA-Z0-9_\-:]+\]/gi, "")
+    // Remove leaked unbracketed record IDs e.g. ", note:p5b1diyv84kjcf2d1du2]" or "note:p5b1diyv84kjcf2d1du2]"
+    .replace(/,?\s*(?:source|note|insight):[a-zA-Z0-9_\-:]+\]?/gi, "")
+    // Remove unclosed record ID leaks e.g. "[source:abc, note:def"
+    .replace(/\[\s*(?:source|note|insight):[a-zA-Z0-9_\-:\s,]+/gi, "")
+    // Filter out English meta-audit checklists e.g. "- Language correct (Vietnamese)? Checked."
+    .replace(/^.*?\?\s*Checked\.?$/gm, "")
+    .replace(/^.*?\bChecked\.?$/gm, "")
+    .replace(/[ \t]{2,}/g, " ");
+}
+
+function stripMetaPreambles(text: string): string {
+  return cleanRawRecordIdLeaks(text)
     .replace(/^Dưới đây là phần tóm tắt[\s\S]*?(?=\n\n|\n[#*]|\nTài liệu)/i, "")
     .replace(/^Dưới đây là[\s\S]*?(?=\n\n|\n[#*]|\nTài liệu)/i, "")
     .replace(/\*\(Lưu ý: Tất cả các nội dung thuộc Mục II[\s\S]*?\)\*/gi, "")
@@ -38,7 +54,7 @@ function stripMetaPreambles(text: string): string {
 function normalizeAnswerText(text: string): string {
   const cleanedText = stripMetaPreambles(text);
   const normalizeTextSegment = (segment: string) => {
-    const withoutCitations = segment.replace(CITATION_PATTERN, "");
+    const withoutCitations = cleanRawRecordIdLeaks(segment);
     const withFormulaLines = withoutCitations.replace(
       /(?:\*\*Công thức:\*\*\s*)?\$\$([\s\S]*?)\$\$/g,
       (_match, formula: string) => `\n@@formula:${formatLatexFormula(formula)}\n`,

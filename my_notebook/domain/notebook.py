@@ -415,6 +415,12 @@ class Source(ObjectModel):
         return await self.relate("reference", notebook_id)
 
     async def vectorize(self) -> str:
+        """Thực thi tác vụ băm nhỏ tài liệu (Chunking) và tính toán vector embedding lưu vào SurrealDB.
+        
+        Cơ chế thực thi (Mechanisms):
+        - [L421-L422]: Kiểm tra nội dung full_text không rỗng trước khi submit tác vụ embedding.
+        - [L424-L435]: Gửi lệnh bất đồng bộ 'embed_source' vào hệ thống hàng đợi command queue để tính toán vector embedding và lưu các bản ghi source_embedding vào SurrealDB.
+        """
         logger.info(f"Submitting embed_source job for source {self.id}")
 
         try:

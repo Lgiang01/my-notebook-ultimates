@@ -1,3 +1,14 @@
+"""
+my_notebook/utils/server_rag.py
+--------------------------------
+FastAPI Microservice xử lý luồng RAG độc lập:
+1. /api/rag-upload: Nạp file PDF, đọc text, chia chunk, nhúng vector bằng Sentence-Transformers và lưu vào SurrealDB.
+2. /api/rag-sources: Liệt kê danh sách nguồn tri thức đã nạp.
+3. /api/rag-chat: Tìm kiếm vector cosine similarity trên SurrealDB và chuyển ngữ cảnh đến Colab GPU LLM (Qwen) để trả lời.
+4. /api/rag-youtube: Ủy quyền cho Colab trích xuất transcript từ đường dẫn YouTube.
+5. /api/digest/*: Quản lý bản tổng hợp tri thức hàng ngày (Daily Digest).
+"""
+
 import os
 import shutil
 import requests
@@ -13,7 +24,6 @@ from langchain_core.documents import Document
 from surrealdb import Surreal
 import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
-import os
 from dotenv import load_dotenv
 
 app = FastAPI()
@@ -41,8 +51,9 @@ SURREAL_DB = os.getenv("SURREAL_DATABASE", "my_notebook")
 
 COLAB_URL = "https://6529-35-198-251-174.ngrok-free.app/api/ocr-extract"
 
-# Hàm bổ trợ chạy DB bảo vệ Event Loop của FastAPI không bị treo
+
 def run_db_task(task_fn, *args, **kwargs):
+    """Hàm bổ trợ chạy tác vụ database bất đồng bộ trên Threadpool để tránh làm treo Event Loop chính của FastAPI."""
     def wrapper():
         # Dùng with để mở kết nối
         with Surreal(SURREAL_URL) as db:
@@ -56,7 +67,9 @@ def run_db_task(task_fn, *args, **kwargs):
             return task_fn(db, *args, **kwargs)
     return asyncio.to_thread(wrapper)
 
+
 def remove_vietnamese_sign(text: str) -> str:
+    """Loại bỏ dấu tiếng Việt và ký tự đặc biệt để tạo ID hợp lệ."""
     text = unicodedata.normalize('NFD', text)
     text = ''.join([c for c in text if unicodedata.category(c) != 'Mn'])
     text = text.replace('đ', 'd').replace('Đ', 'D')
@@ -70,6 +83,13 @@ def remove_vietnamese_sign(text: str) -> str:
 # =====================================================================
 @app.post("/api/rag-upload")
 async def rag_upload_pdf(file: UploadFile = File(...)):
+    """API Endpoint: Nạp file PDF, phân đoạn text splitter, tính embedding vector và lưu trữ vào SurrealDB.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L91-L93]: Lưu file PDF tạm vào ổ đĩa local `./temp_docs/`.
+    - [L96-L102]: Gọi PyPDFLoader và RecursiveCharacterTextSplitter(chunk_size=500, chunk_overlap=40) trên Threadpool.
+    - [L106-L133]: Lưu record `source` và các `source_embedding` vector chunks vào SurrealDB qua HNSW Cosine Similarity Index.
+    """
     temp_dir = "./temp_docs"
     os.makedirs(temp_dir, exist_ok=True)
     temp_file_path = os.path.join(temp_dir, file.filename)
@@ -131,6 +151,7 @@ async def rag_upload_pdf(file: UploadFile = File(...)):
 # =====================================================================
 @app.get("/api/rag-sources")
 async def get_rag_sources():
+    """API Endpoint: Truy vấn danh sách tất cả nguồn tài liệu đang lưu trữ trong cơ sở dữ liệu SurrealDB."""
     def fetch_sources(db):
         # 1. Thực hiện truy vấn
         result = db.query("SELECT * FROM source;")
@@ -162,6 +183,7 @@ async def get_rag_sources():
 # =====================================================================
 @app.post("/api/rag-chat")
 async def rag_chat_endpoint(question: str = Form(...)):
+    """API Endpoint: RAG Vector Search (Cosine Similarity) & Gọi Colab LLM sinh câu trả lời kèm lưu lịch sử chat."""
     try:
         # THÊM DÒNG LOG NÀY ĐỂ CHECK VECTOR
         query_vector = await asyncio.to_thread(embed_model.embed_query, question)
