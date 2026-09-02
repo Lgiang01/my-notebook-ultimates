@@ -204,7 +204,7 @@ async def write_final_answer(state: ThreadState, config: RunnableConfig) -> dict
             system_prompt,
             model_id,
             "tools",
-            max_tokens=2000,
+            max_tokens=16384,
         )
         ai_message = await model.ainvoke(system_prompt)
         final_content = clean_thinking_content(extract_text_content(ai_message.content))

@@ -34,8 +34,9 @@ function cleanRawRecordIdLeaks(text: string): string {
     .replace(/\[(?:source|note|insight):[a-zA-Z0-9_\-:]+\]/gi, "")
     // Remove leaked unbracketed record IDs e.g. ", note:p5b1diyv84kjcf2d1du2]" or "note:p5b1diyv84kjcf2d1du2]"
     .replace(/,?\s*(?:source|note|insight):[a-zA-Z0-9_\-:]+\]?/gi, "")
-    // Remove unclosed record ID leaks e.g. "[source:abc, note:def"
-    .replace(/\[\s*(?:source|note|insight):[a-zA-Z0-9_\-:\s,]+/gi, "")
+    // Remove unclosed record ID leaks e.g. "[source:abc, note:def" or trailing ["
+    .replace(/\[\s*(?:source|note|insight):[a-zA-Z0-9_\-:\s,]*/gi, "")
+    .replace(/\[\s*(?:"|')?\s*$/gi, "")
     // Filter out English meta-audit checklists e.g. "- Language correct (Vietnamese)? Checked."
     .replace(/^.*?\?\s*Checked\.?$/gm, "")
     .replace(/^.*?\bChecked\.?$/gm, "")

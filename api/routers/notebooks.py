@@ -554,7 +554,7 @@ async def ask_notebook(notebook_id: str, payload: AskNotebookRequest):
             system_prompt,
             model_id,
             "chat",
-            max_tokens=2048,
+            max_tokens=16384,
         )
         
         from langchain_core.messages import SystemMessage, HumanMessage

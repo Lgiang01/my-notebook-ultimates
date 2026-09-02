@@ -78,16 +78,13 @@ def test_create_source_json_async(mock_add_to_notebook, mock_submit, mock_notebo
 
 # 3. Test POST /api/sources (Multipart file upload path)
 @patch("api.routers.sources.save_uploaded_file", new_callable=AsyncMock)
-@patch("api.routers.sources.execute_command_sync")
+@patch("my_notebook.graphs.source.source_graph.ainvoke", new_callable=AsyncMock)
 @patch("api.routers.sources.Source.get", new_callable=AsyncMock)
 @patch("api.routers.sources.Source.add_to_notebook", new_callable=AsyncMock)
 @patch("api.routers.sources.Source.save", mock_save_assign_id)
-def test_create_source_upload_sync(mock_add_to_notebook, mock_get, mock_exec, mock_save_file):
+def test_create_source_upload_sync(mock_add_to_notebook, mock_get, mock_graph_invoke, mock_save_file):
     mock_save_file.return_value = "data/uploads/test.pdf"
-    
-    mock_result = MagicMock()
-    mock_result.is_success.return_value = True
-    mock_exec.return_value = mock_result
+    mock_graph_invoke.return_value = {}
 
     class MockProcessedSource:
         id = "source:123"
