@@ -137,8 +137,7 @@ async def test_allow_external_providers_flag(monkeypatch):
 
     monkeypatch.setattr(Model, "get", mock_get)
 
-    # Cloud AI provider should always raise ConfigurationError
+    # Cloud provider remains blocked while external providers are not opted in.
     with pytest.raises(ConfigurationError) as exc_info:
         await model_manager.get_model("model:mock_openai_model_id")
-    assert "Cloud AI providers are disabled" in str(exc_info.value)
-
+    assert "disabled by local privacy policy" in str(exc_info.value)

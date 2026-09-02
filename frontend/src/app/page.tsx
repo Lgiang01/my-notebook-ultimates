@@ -15,6 +15,7 @@ import {
   DailySummary
 } from "@/lib/api/digest";
 import { uploadAndExtractOcr } from "@/lib/api/ocr";
+import { AssistantAnswer } from "@/components/AssistantAnswer";
 // Import các hàm API RAG kết nối trực tiếp đến cấu trúc native SurrealDB của bạn
 import {
   uploadRagDocument,
@@ -519,7 +520,7 @@ export default function HomePage() {
                   {/* Kết quả hỏi đáp RAG */}
                   {ragAnswer && (
                     <div className="space-y-2 bg-white border border-line/70 p-2.5 rounded-lg shadow-inner">
-                      <div className="text-[11px] leading-relaxed text-ink font-sans whitespace-pre-wrap">{ragAnswer}</div>
+                      <AssistantAnswer text={ragAnswer} />
 
                       {/* Hiển thị Citation trích dẫn nguồn từ DB của bạn */}
                       {ragCitations.length > 0 && (

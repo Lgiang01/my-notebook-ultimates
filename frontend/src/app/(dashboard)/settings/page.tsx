@@ -1,18 +1,19 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { 
   ShieldCheck, 
   Key, 
   Database, 
   Cpu, 
-  Save, 
   Check, 
-  Loader2,
   Lock,
   Globe,
-  Server
+  Server,
+  Cloud,
+  AlertTriangle
 } from "lucide-react";
+import { getApiBaseUrl } from "@/lib/api/health";
 
 export default function SettingsPage() {
   const [providerMode, setProviderMode] = useState<"local" | "private-lan" | "external">("local");
@@ -20,17 +21,7 @@ export default function SettingsPage() {
   const [dbStatus, setDbStatus] = useState("Đang kết nối (SurrealDB)");
   const [ollamaUrl, setOllamaUrl] = useState("http://localhost:11434");
   
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-
-  const isMountedRef = useRef(true);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    return () => {
-      isMountedRef.current = false;
-    };
-  }, []);
+  const [allowExternal, setAllowExternal] = useState(false);
 
   const bookmarkletCode = `javascript:(function(){const title=document.title;const url=window.location.href;const text=document.body.innerText||"";const div=document.createElement("div");div.style.position="fixed";div.style.top="10px";div.style.right="10px";div.style.padding="10px";div.style.background="#4f46e5";div.style.color="#fff";div.style.zIndex="999999";div.style.borderRadius="5px";div.style.fontFamily="sans-serif";div.style.fontSize="12px";div.innerText="Đang lưu vào My Notebook...";document.body.appendChild(div);fetch("http://localhost:5055/api/clipper/ingest",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({url:url,title:title,text:text.slice(0,10000)})}).then(res=>{if(res.ok){div.style.background="#10b981";div.innerText="Đã lưu thành công!"}else{div.style.background="#ef4444";div.innerText="Lỗi khi lưu trang!"}setTimeout(()=>div.remove(),2000)}).catch(err=>{div.style.background="#ef4444";div.innerText="Không kết nối được local server!";setTimeout(()=>div.remove(),3000)})();})();`;
 
@@ -38,11 +29,12 @@ export default function SettingsPage() {
     // Fetch configuration from /api/config or environment status on backend
     async function loadConfig() {
       try {
-        const res = await fetch("/api/config");
+        const res = await fetch(`${getApiBaseUrl()}/api/config`);
         if (res.ok) {
           const config = await res.json();
           if (config.provider_mode) setProviderMode(config.provider_mode);
           if (config.ollama_base_url) setOllamaUrl(config.ollama_base_url);
+          if (config.allow_external_providers) setAllowExternal(true);
         }
       } catch (err) {
         console.warn("Could not load real config from API, using defaults", err);
@@ -50,22 +42,6 @@ export default function SettingsPage() {
     }
     loadConfig();
   }, []);
-
-  const handleSaveSettings = (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    setTimeout(() => {
-      if (isMountedRef.current) {
-        setSaving(false);
-        setSaved(true);
-        setTimeout(() => {
-          if (isMountedRef.current) {
-            setSaved(false);
-          }
-        }, 2000);
-      }
-    }, 1000);
-  };
 
   return (
     <div className="max-w-3xl space-y-6">
@@ -76,8 +52,7 @@ export default function SettingsPage() {
         <p className="text-xs text-muted">Quản lý ranh giới dữ liệu, kết nối cơ sở dữ liệu và phân phối mô hình AI cục bộ.</p>
       </div>
 
-      {/* Main Settings Form */}
-      <form onSubmit={handleSaveSettings} className="space-y-6">
+      <div className="space-y-6">
         
         {/* Security boundary configuration */}
         <div className="border border-line rounded-lg bg-panel p-5 shadow-sm space-y-4">
@@ -104,24 +79,21 @@ export default function SettingsPage() {
               },
               {
                 id: "external",
-                title: "External Cloud AI (Đã vô hiệu hóa)",
-                desc: "Đã bị vô hiệu hóa hoàn toàn bởi chính sách bảo mật 100% Local AI nhằm ngăn chặn việc gửi dữ liệu ra bên ngoài thiết bị.",
+                title: "External Cloud AI",
+                desc: "Cho phép gửi dữ liệu tới API đám mây (Google Gemini, OpenAI, v.v.) để tăng tốc xử lý. Cần bật ALLOW_EXTERNAL_PROVIDERS.",
                 icon: Globe,
-                colorClass: "text-danger/50"
+                colorClass: "text-warn"
               }
             ].map(mode => (
               <button
                 key={mode.id}
                 type="button"
-                disabled={mode.id === "external"}
+                disabled
                 aria-pressed={providerMode === mode.id}
-                onClick={() => setProviderMode(mode.id as any)}
                 className={`p-4 rounded-lg border text-left flex flex-col gap-2 transition-all ${
-                  mode.id === "external"
-                    ? "opacity-50 cursor-not-allowed bg-gray-100 border-line"
-                    : providerMode === mode.id
+                  providerMode === mode.id
                     ? "border-accent bg-accent-soft/20 ring-1 ring-accent"
-                    : "border-line bg-white hover:bg-gray-50"
+                    : "border-line bg-white"
                 }`}
               >
                 <mode.icon className={`h-5 w-5 ${mode.colorClass}`} />
@@ -130,6 +102,10 @@ export default function SettingsPage() {
               </button>
             ))}
           </div>
+
+          <p className="text-[10px] text-muted">
+            Trạng thái chỉ đọc từ backend. Sửa <code className="font-mono">MY_NOTEBOOK_PROVIDER_MODE</code> trong <code className="font-mono">.env</code> rồi restart để thay đổi.
+          </p>
 
           {providerMode === "external" && (
             <div className="p-3 bg-danger-soft/20 border border-danger/20 rounded-md text-xs text-danger flex items-start gap-2">
@@ -153,16 +129,40 @@ export default function SettingsPage() {
                 id="ollama-url-input"
                 type="text"
                 value={ollamaUrl}
-                onChange={(e) => setOllamaUrl(e.target.value)}
-                className="w-full px-3 py-2 border border-line rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-accent"
+                readOnly
+                className="w-full px-3 py-2 border border-line rounded-md bg-gray-50 text-muted"
               />
             </div>
             <div className="space-y-1.5">
               <label className="font-semibold text-ink">Trạng thái kết nối</label>
               <div className="px-3 py-2 bg-gray-50 border border-line rounded-md text-accent font-semibold flex items-center gap-1.5">
-                <Check className="h-4 w-4" /> Connected
+                <Check className="h-4 w-4" /> Configured endpoint
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Google Gemini / Colab GPU Configuration */}
+        <div className="border border-line rounded-lg bg-panel p-5 shadow-sm space-y-4">
+          <h3 className="text-sm font-bold text-ink flex items-center gap-1.5 border-b border-line/60 pb-3">
+            <Cloud className="h-4.5 w-4.5 text-purple-500" />
+            3. Google Gemini / Colab GPU
+          </h3>
+
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-800 flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+            <span>Google Gemini là provider external. Privacy Gate quét context trước mỗi lần gửi và chặn secrets.</span>
+          </div>
+          <div className="text-xs text-muted space-y-2">
+            <p>
+              Trạng thái external provider: <span className="font-semibold text-ink">{allowExternal ? "đã bật" : "đang tắt"}</span>.
+            </p>
+            <p>
+              Cấu hình <code className="font-mono">ALLOW_EXTERNAL_PROVIDERS=true</code> và <code className="font-mono">GOOGLE_API_KEY</code> trong file <code className="font-mono">.env</code>, rồi restart backend. API key không được gửi trực tiếp từ trình duyệt.
+            </p>
+            <p>
+              <code className="font-mono">COLAB_NGROK_URL</code> chỉ phục vụ OCR qua Colab, không phải endpoint Gemini. Dùng credential <code className="font-mono">openai_compatible</code> cho server LLM tự host tương thích OpenAI.
+            </p>
           </div>
         </div>
 
@@ -170,7 +170,7 @@ export default function SettingsPage() {
         <div className="border border-line rounded-lg bg-panel p-5 shadow-sm space-y-4">
           <h3 className="text-sm font-bold text-ink flex items-center gap-1.5 border-b border-line/60 pb-3">
             <Database className="h-4.5 w-4.5 text-accent" />
-            3. Biến môi trường & Trạng thái Khởi động (Readonly)
+            4. Biến môi trường & Trạng thái Khởi động (Readonly)
           </h3>
 
           <div className="space-y-3 text-xs">
@@ -201,7 +201,7 @@ export default function SettingsPage() {
         <div className="border border-line rounded-lg bg-panel p-5 shadow-sm space-y-4">
           <h3 className="text-sm font-bold text-ink flex items-center gap-1.5 border-b border-line/60 pb-3">
             <Globe className="h-4.5 w-4.5 text-accent" />
-            4. Web Clipper Bookmarklet
+            5. Web Clipper Bookmarklet
           </h3>
 
           <div className="space-y-3 text-xs">
@@ -237,25 +237,7 @@ export default function SettingsPage() {
           </div>
         </div>
 
-        {/* Submit */}
-        <div className="flex justify-end gap-3">
-          <button
-            type="submit"
-            disabled={saving}
-            className="flex items-center gap-1.5 px-6 py-2.5 bg-accent hover:bg-accent/90 text-white rounded-md text-xs font-semibold shadow-sm transition-all disabled:opacity-55"
-          >
-            {saving ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : saved ? (
-              <Check className="h-4 w-4" />
-            ) : (
-              <Save className="h-4 w-4" />
-            )}
-            <span>{saving ? "Đang lưu cấu hình..." : saved ? "Đã lưu thành công!" : "Lưu cài đặt"}</span>
-          </button>
-        </div>
-
-      </form>
+      </div>
       
     </div>
   );

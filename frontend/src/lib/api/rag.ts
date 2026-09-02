@@ -1,4 +1,4 @@
-const BASE_RAG_URL = "http://127.0.0.1:8001";
+import { getApiBaseUrl } from "./health";
 
 export interface RagSource {
   id: string;
@@ -17,45 +17,64 @@ export interface RagResponse {
 export async function uploadRagDocument(file: File): Promise<string> {
   const formData = new FormData();
   formData.append("file", file);
+  formData.append("type", "upload");
+  formData.append("async_processing", "true");
+  formData.append("embed", "true");
 
-  const res = await fetch(`${BASE_RAG_URL}/api/rag-upload`, {
+  const res = await fetch(`${getApiBaseUrl()}/api/sources`, {
     method: "POST",
-    body: formData // ĐỂ TRỐNG HEADERS, ĐỂ TRÌNH DUYỆT TỰ SET
+    body: formData
   });
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({ detail: "Lỗi kết nối server" }));
     throw new Error(data.detail || "Lỗi tải PDF");
   }
-  return (await res.json()).message;
+  return "Đã gửi tài liệu vào pipeline nguồn.";
 }
 
 export async function uploadYoutubeRag(videoUrl: string): Promise<string> {
   const formData = new FormData();
-  formData.append("video_url", videoUrl);
-  const res = await fetch(`${BASE_RAG_URL}/api/rag-youtube`, { method: "POST", body: formData });
-  const data = await res.json();
+  formData.append("type", "link");
+  formData.append("url", videoUrl);
+  formData.append("async_processing", "true");
+  formData.append("embed", "true");
+  const res = await fetch(`${getApiBaseUrl()}/api/sources`, { method: "POST", body: formData });
+  const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || "Lỗi tải YouTube");
-  return data.message;
+  return "Đã gửi liên kết vào pipeline nguồn.";
 }
 
 export async function getRagSources(): Promise<RagSource[]> {
-  const res = await fetch(`${BASE_RAG_URL}/api/rag-sources`);
+  const res = await fetch(`${getApiBaseUrl()}/api/sources`);
   if (!res.ok) throw new Error("Không thể lấy danh sách tài liệu");
-  return res.json();
+  const sources = await res.json() as Array<{
+    id: string;
+    title?: string | null;
+    asset?: { url?: string | null } | null;
+    embedded_chunks?: number;
+  }>;
+  return sources.map((source) => ({
+    id: source.id,
+    name: source.title || "Không tiêu đề",
+    title: source.title || undefined,
+    type: source.asset?.url?.includes("youtube") ? "youtube" : "pdf",
+    url: source.asset?.url || undefined,
+    chunks_count: source.embedded_chunks || 0,
+  }));
 }
 
 export async function deleteRagSource(fullId: string): Promise<string> {
-  const idOnly = fullId.split(":")[1]; // Cắt chuỗi 'sources_managed:id' lấy phần id thực tế
-  const res = await fetch(`${BASE_RAG_URL}/api/rag-sources/${idOnly}`, { method: "DELETE" });
+  const res = await fetch(
+    `${getApiBaseUrl()}/api/sources/${encodeURIComponent(fullId)}`,
+    { method: "DELETE" }
+  );
   const data = await res.json();
   return data.message;
 }
 
 export async function chatWithRag(question: string): Promise<RagResponse> {
-  const formData = new FormData();
-  formData.append("question", question);
-  const res = await fetch(`${BASE_RAG_URL}/api/rag-chat`, { method: "POST", body: formData });
-  if (!res.ok) throw new Error("Lỗi kết nối hỏi đáp RAG");
-  return res.json();
+  throw new Error(
+    `Hỏi đáp RAG cần model IDs đã cấu hình. Dùng workspace Notebook để hỏi: ${question}`
+  );
 }

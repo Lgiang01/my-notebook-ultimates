@@ -78,7 +78,7 @@ export async function getPodcastEpisode(
 export async function createPodcastEpisode(
   profileId: string,
   briefing?: string,
-  contextPackId?: string,
+  notebookId?: string,
   baseUrl: string = getApiBaseUrl()
 ): Promise<Episode> {
   const res = await fetch(`${baseUrl}/api/podcast/episodes`, {
@@ -89,7 +89,7 @@ export async function createPodcastEpisode(
     body: JSON.stringify({
       profile_id: profileId,
       briefing: briefing || null,
-      context_pack_id: contextPackId || null,
+      notebook_id: notebookId || null,
     }),
   });
   if (!res.ok) {
@@ -112,7 +112,14 @@ export async function generatePodcastAudio(
     method: "POST",
   });
   if (!res.ok) {
-    throw new Error(`Failed to generate audio: ${res.statusText}`);
+    let detail = res.statusText;
+    try {
+      const data = await res.json();
+      detail = typeof data.detail === "string" ? data.detail : detail;
+    } catch {
+      // A non-JSON error body cannot provide a safer user-facing detail.
+    }
+    throw new Error(`Không thể sinh âm thanh: ${detail}`);
   }
   return res.json();
 }

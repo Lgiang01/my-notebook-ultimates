@@ -87,7 +87,9 @@ class Settings:
             encryption_key=env.get("MY_NOTEBOOK_ENCRYPTION_KEY", ""),
             password=password,
             provider_mode=env.get("MY_NOTEBOOK_PROVIDER_MODE", "local"),
-            allow_external_providers=False,
+            allow_external_providers=_env_bool(
+                env.get("ALLOW_EXTERNAL_PROVIDERS"), default=False
+            ),
             surreal_url=env.get("SURREAL_URL", "ws://localhost:8000/rpc"),
 
             surreal_user=env.get("SURREAL_USER", "root"),
@@ -118,6 +120,8 @@ class Settings:
             "app_name": self.display_name,
             "slug": self.slug,
             "provider_mode": self.provider_mode,
+            "allow_external_providers": self.allow_external_providers,
+            "ollama_base_url": self.ollama_base_url,
             "security": {
                 "encryption_key_configured": not self.encryption_key_is_placeholder,
                 "password_configured": self.password is not None,
@@ -131,14 +135,9 @@ def get_settings() -> Settings:
 
 # DATA DIRECTORIES
 DATA_FOLDER = "./data"
-sqlite_folder = f"{DATA_FOLDER}/sqlite-db"
-os.makedirs(sqlite_folder, exist_ok=True)
-LANGGRAPH_CHECKPOINT_FILE = f"{sqlite_folder}/checkpoints.sqlite"
 
 UPLOADS_FOLDER = f"{DATA_FOLDER}/uploads"
 os.makedirs(UPLOADS_FOLDER, exist_ok=True)
 
 TIKTOKEN_CACHE_DIR = os.environ.get("TIKTOKEN_CACHE_DIR", "").strip() or f"{DATA_FOLDER}/tiktoken-cache"
 os.makedirs(TIKTOKEN_CACHE_DIR, exist_ok=True)
-
-

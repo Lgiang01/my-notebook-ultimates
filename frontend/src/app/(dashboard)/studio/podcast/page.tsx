@@ -30,6 +30,7 @@ import {
   ExternalLink,
   MessageSquare
 } from "lucide-react";
+import { AssistantAnswer } from "@/components/AssistantAnswer";
 
 export default function PodcastPage() {
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
@@ -99,7 +100,7 @@ export default function PodcastPage() {
     setSelectedEpisode(null);
     
     try {
-      // We use selectedNotebookId directly as context_pack_id since notebook can contain sources
+      // The backend expands this notebook into its full source and note content.
       const ep = await createPodcastEpisode(
         selectedEpProfile.id,
         briefing,
@@ -124,7 +125,7 @@ export default function PodcastPage() {
         setSelectedEpisode(ep);
         
         const content = ep.content || "";
-        if (content.startsWith("Lỗi sinh nội dung:")) {
+        if (content.startsWith("Lỗi sinh nội dung")) {
           setStatusMessage("Thất bại: " + content);
           setCreating(false);
           if (pollingRef.current) clearInterval(pollingRef.current);
@@ -147,9 +148,17 @@ export default function PodcastPage() {
     }, 2500);
   };
 
+  const [notification, setNotification] = useState<{
+    type: "success" | "error";
+    title: string;
+    message: string;
+    detail?: string;
+  } | null>(null);
+
   const handleGenerateAudio = async () => {
     if (!selectedEpisode) return;
     setGeneratingAudio(true);
+    setNotification(null);
     try {
       await generatePodcastAudio(selectedEpisode.id);
       
@@ -160,9 +169,22 @@ export default function PodcastPage() {
       // Refresh list
       const eps = await listPodcastEpisodes();
       setEpisodes(eps);
+
+      setNotification({
+        type: "success",
+        title: "Sinh âm thanh thành công!",
+        message: `Đã khởi tạo thành công bản ghi âm Podcast kép (TTS) cho tập: ${selectedEpisode.name}`,
+        detail: "Tệp âm thanh WAV đã sẵn sàng để phát trực tiếp hoặc tải về."
+      });
     } catch (err) {
-      alert("Lỗi khi sinh âm thanh podcast.");
       console.error(err);
+      const errMsg = err instanceof Error ? err.message : "Lỗi khi sinh âm thanh podcast.";
+      setNotification({
+        type: "error",
+        title: "Sinh âm thanh thất bại",
+        message: "Không thể khởi tạo âm thanh Podcast bằng Gemini TTS.",
+        detail: errMsg
+      });
     } finally {
       setGeneratingAudio(false);
     }
@@ -342,7 +364,8 @@ export default function PodcastPage() {
                     ) : (
                       <button
                         onClick={handleGenerateAudio}
-                        disabled={generatingAudio}
+                        disabled={generatingAudio || !selectedEpisode.transcript?.transcript?.length}
+                        title={!selectedEpisode.transcript?.transcript?.length ? "Đợi kịch bản thoại hoàn tất trước khi sinh âm thanh." : undefined}
                         className="flex items-center gap-1.5 px-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 text-white rounded-lg text-xs font-bold transition-all shadow"
                       >
                         {generatingAudio ? (
@@ -350,7 +373,7 @@ export default function PodcastPage() {
                         ) : (
                           <Volume2 className="h-4 w-4" />
                         )}
-                        <span>{generatingAudio ? "Đang sinh Audio..." : "Sinh âm thanh (TTS)"}</span>
+                        <span>{generatingAudio ? "Đang sinh Audio..." : selectedEpisode.transcript?.transcript?.length ? "Sinh âm thanh (TTS)" : "Đợi kịch bản thoại"}</span>
                       </button>
                     )}
                   </div>
@@ -358,20 +381,28 @@ export default function PodcastPage() {
 
                 {/* Main Script Dialogue */}
                 <div className="space-y-4 max-h-[500px] overflow-y-auto pr-2 my-4">
-                  {selectedEpisode.transcript?.transcript && selectedEpisode.transcript.transcript.length > 0 ? (
+                  {selectedEpisode.content?.startsWith("Lỗi sinh nội dung") ? (
+                    <div className="flex flex-col items-center justify-center text-center py-12 text-muted">
+                      <AlertCircle className="h-8 w-8 text-warn mb-2" />
+                      <p className="font-semibold text-ink">Không thể tạo kịch bản podcast.</p>
+                      <p className="mt-1 max-w-md text-xs leading-relaxed">{selectedEpisode.content}</p>
+                    </div>
+                  ) : selectedEpisode.transcript?.transcript && selectedEpisode.transcript.transcript.length > 0 ? (
                     selectedEpisode.transcript.transcript.map((entry: DialogueEntry, idx: number) => (
                       <div
                         key={idx}
-                        className={`p-3 rounded-lg text-xs leading-relaxed transition-all ${getSpeakerColorClass(
+                        className={`p-4 rounded-r-xl rounded-l-xs border border-line/50 shadow-2xs space-y-2 transition-all ${getSpeakerColorClass(
                           entry.speaker,
                           idx
                         )}`}
                       >
-                        <div className="font-extrabold mb-1 flex items-center gap-1 text-[11px]">
+                        <div className="font-bold text-xs flex items-center gap-1.5 opacity-90 font-sans">
                           <User className="h-3.5 w-3.5" />
-                          {entry.speaker}
+                          <span>{entry.speaker}</span>
                         </div>
-                        <p className="m-0 font-serif leading-relaxed text-ink/95">{entry.dialogue}</p>
+                        <p className="m-0 font-serif text-[14.5px] leading-relaxed text-ink/95">
+                          {entry.dialogue}
+                        </p>
                       </div>
                     ))
                   ) : selectedEpisode.outline?.segments && selectedEpisode.outline.segments.length > 0 ? (
@@ -419,6 +450,51 @@ export default function PodcastPage() {
           </div>
         </div>
       </div>
+
+      {/* 2-Template Synchronous Popup Notification Modal (Thành công & Thất bại) */}
+      {notification && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md bg-panel border border-line rounded-xl shadow-2xl p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              {notification.type === "success" ? (
+                <div className="p-2.5 bg-emerald-100 text-emerald-600 rounded-full shrink-0">
+                  <CheckCircle className="h-6 w-6" />
+                </div>
+              ) : (
+                <div className="p-2.5 bg-red-100 text-red-600 rounded-full shrink-0">
+                  <AlertCircle className="h-6 w-6" />
+                </div>
+              )}
+              <div className="space-y-1">
+                <h3 className={`text-sm font-bold ${notification.type === "success" ? "text-emerald-950" : "text-red-950"}`}>
+                  {notification.title}
+                </h3>
+                <p className="text-xs text-ink/90 font-medium leading-relaxed">
+                  {notification.message}
+                </p>
+                {notification.detail && (
+                  <p className="text-[11px] text-muted font-mono bg-gray-50 border border-line/60 p-2 rounded mt-2 break-all">
+                    {notification.detail}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                onClick={() => setNotification(null)}
+                className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-all ${
+                  notification.type === "success"
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                    : "bg-red-600 hover:bg-red-700 text-white shadow-sm"
+                }`}
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

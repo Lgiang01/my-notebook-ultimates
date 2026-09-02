@@ -1,5 +1,6 @@
 # api/routers/ocr.py
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
+from loguru import logger
 from api.ocr_service import OcrService
 
 router = APIRouter(prefix="/ocr", tags=["OCR Processing"])
@@ -13,5 +14,11 @@ async def extract_text_from_image(
     try:
         result = await ocr_service.extract_clean_text(file)
         return {"status": "success", "data": result}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    except Exception as exc:
+        logger.error(f"OCR extraction failed: {type(exc).__name__}")
+        raise HTTPException(
+            status_code=502,
+            detail="OCR service could not process the file.",
+        ) from exc
