@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, patch, MagicMock
 from api.main import create_app
 from my_notebook.config import Settings
 from my_notebook.database.repository import ensure_record_id
@@ -102,12 +102,13 @@ def test_get_notebook_sources(mock_notebook_get):
 @patch("api.routers.notebooks.Notebook.get", new_callable=AsyncMock)
 def test_get_notebook_notes(mock_notebook_get):
     class MockNote:
-        def __init__(self, id, title, note_type, created, updated):
+        def __init__(self, id, title, note_type, created, updated, content=""):
             self.id = id
             self.title = title
             self.note_type = note_type
             self.created = created
             self.updated = updated
+            self.content = content
 
     class MockNotebook:
         async def get_notes(self):
@@ -384,3 +385,128 @@ def test_chat_notebook_success(mock_chat_invoke, mock_note_get, mock_source_get,
     assert "source:456" in data["citations"]
     assert "note:789" in data["citations"]
     assert data["session_id"] == "session-123"
+
+
+# --- New Notebook CRUD Tests ---
+
+async def mock_notebook_save(self, *args, **kwargs):
+    self.id = "notebook:123"
+    self.created = "2026-06-19T10:00:00Z"
+    self.updated = "2026-06-19T10:00:00Z"
+
+@patch("api.routers.notebooks.Notebook.save", mock_notebook_save)
+def test_create_notebook():
+    payload = {
+        "name": "New Notebook",
+        "description": "New Description"
+    }
+    response = client.post("/api/notebooks", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == "notebook:123"
+    assert data["name"] == "New Notebook"
+
+
+@patch("api.routers.notebooks.Notebook.get", new_callable=AsyncMock)
+def test_get_notebook_delete_preview(mock_get):
+    class MockNotebook:
+        id = "notebook:123"
+        name = "Preview Notebook"
+        async def get_delete_preview(self):
+            return {
+                "note_count": 5,
+                "exclusive_source_count": 2,
+                "shared_source_count": 1
+            }
+    mock_get.return_value = MockNotebook()
+    
+    response = client.get("/api/notebooks/notebook:123/delete-preview")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["notebook_id"] == "notebook:123"
+    assert data["notebook_name"] == "Preview Notebook"
+    assert data["note_count"] == 5
+    assert data["exclusive_source_count"] == 2
+    assert data["shared_source_count"] == 1
+
+
+@patch("api.routers.notebooks.repo_query", new_callable=AsyncMock)
+@patch("api.routers.notebooks.Notebook.get", new_callable=AsyncMock)
+def test_update_notebook(mock_get, mock_repo_query):
+    class MockNotebook:
+        id = "notebook:123"
+        name = "Old Name"
+        description = "Old Desc"
+        archived = False
+        created = "2026-06-19T10:00:00Z"
+        updated = "2026-06-19T10:00:00Z"
+        async def save(self):
+            pass
+    mock_get.return_value = MockNotebook()
+    mock_repo_query.return_value = [
+        {
+            "id": "notebook:123",
+            "name": "Updated Name",
+            "description": "Updated Desc",
+            "archived": True,
+            "created": "2026-06-19T10:00:00Z",
+            "updated": "2026-06-19T10:05:00Z",
+            "source_count": 0,
+            "note_count": 0
+        }
+    ]
+    
+    payload = {
+        "name": "Updated Name",
+        "description": "Updated Desc",
+        "archived": True
+    }
+    response = client.put("/api/notebooks/notebook:123", json=payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["name"] == "Updated Name"
+    assert data["archived"] is True
+
+
+@patch("api.routers.notebooks.repo_query", new_callable=AsyncMock)
+@patch("api.routers.notebooks.Source.get", new_callable=AsyncMock)
+@patch("api.routers.notebooks.Notebook.get", new_callable=AsyncMock)
+def test_add_source_to_notebook(mock_notebook_get, mock_source_get, mock_repo_query):
+    mock_notebook_get.return_value = MagicMock()
+    mock_source_get.return_value = MagicMock()
+    mock_repo_query.return_value = []
+    
+    response = client.post("/api/notebooks/notebook:123/sources/source:456")
+    assert response.status_code == 200
+    assert response.json()["message"] == "Source linked to notebook successfully"
+
+
+@patch("api.routers.notebooks.repo_query", new_callable=AsyncMock)
+@patch("api.routers.notebooks.Notebook.get", new_callable=AsyncMock)
+def test_remove_source_from_notebook(mock_notebook_get, mock_repo_query):
+    mock_notebook_get.return_value = MagicMock()
+    mock_repo_query.return_value = []
+    
+    response = client.delete("/api/notebooks/notebook:123/sources/source:456")
+    assert response.status_code == 200
+    assert response.json()["message"] == "Source removed from notebook successfully"
+
+
+@patch("api.routers.notebooks.Notebook.get", new_callable=AsyncMock)
+def test_delete_notebook(mock_get):
+    class MockNotebook:
+        id = "notebook:123"
+        async def delete(self, delete_exclusive_sources=False):
+            return {
+                "deleted_notes": 4,
+                "deleted_sources": 1,
+                "unlinked_sources": 2
+            }
+    mock_get.return_value = MockNotebook()
+    
+    response = client.delete("/api/notebooks/notebook:123?delete_exclusive_sources=true")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["deleted_notes"] == 4
+    assert data["deleted_sources"] == 1
+    assert data["unlinked_sources"] == 2

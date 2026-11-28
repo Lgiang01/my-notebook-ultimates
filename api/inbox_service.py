@@ -1,5 +1,6 @@
 import hashlib
 from typing import Optional, List
+import commands  # Ensure surreal_commands are registered
 from my_notebook.domain.notebook import Source
 from my_notebook.database.repository import repo_query, ensure_record_id
 from loguru import logger
@@ -70,17 +71,17 @@ async def create_inbox_item(
     # 4. Process the source content using source_graph
     try:
         ProcessSourceState, source_graph = _load_source_processor()
-        content_state = ProcessSourceState(
-            file_path=file_path or "",
-            url=url or "",
-            content=text or "",
-            title=title or "Processing...",
-        )
+        content_state = {
+            "file_path": file_path or "",
+            "url": url or "",
+            "content": text or "",
+            "title": title or "Processing...",
+        }
         
         await source_graph.ainvoke({
             "content_state": content_state,
             "apply_transformations": [],
-            "source_id": source.id,
+            "source_id": str(source.id),
             "notebook_ids": [notebook_id] if notebook_id else [],
             "source": source,
             "transformation": [],

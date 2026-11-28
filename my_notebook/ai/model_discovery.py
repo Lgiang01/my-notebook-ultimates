@@ -13,6 +13,7 @@ from typing import Dict, List, Optional, Tuple
 import httpx
 from loguru import logger
 
+from my_notebook.ai.key_provider import provision_provider_keys
 from my_notebook.ai.models import Model
 from my_notebook.database.repository import repo_query
 from my_notebook.domain.credential import Credential
@@ -78,6 +79,24 @@ OLLAMA_MODEL_TYPES = {
     "embedding": ["nomic-embed", "mxbai-embed", "all-minilm", "bge-", "e5-"],
 }
 
+GOOGLE_GEMINI_MODELS = {
+    "language": [
+        "gemini",
+        "palm",
+        "bison",
+    ],
+    "embedding": [
+        "text-embedding",
+        "embedding",
+    ],
+}
+
+
+def openai_compatible_models_url(base_url: str) -> str:
+    """Return a normalized OpenAI-compatible model-list endpoint."""
+    normalized = base_url.rstrip("/")
+    return normalized if normalized.endswith("/models") else f"{normalized}/models"
+
 
 def classify_model_type(model_name: str, provider: str) -> str:
     """
@@ -101,6 +120,14 @@ def classify_model_type(model_name: str, provider: str) -> str:
             if pattern in name_lower:
                 return model_type
 
+    # For Google models, check against Google-specific patterns
+    if provider == "google":
+        for model_type in ["embedding", "language"]:
+            patterns = GOOGLE_GEMINI_MODELS.get(model_type, [])
+            for pattern in patterns:
+                if pattern in name_lower:
+                    return model_type
+
     # Default to language for unknown models
     return "language"
 
@@ -112,7 +139,11 @@ def classify_model_type(model_name: str, provider: str) -> str:
 
 async def discover_ollama_models() -> List[DiscoveredModel]:
     """Fetch available models from local Ollama instance."""
-    base_url = os.environ.get("OLLAMA_API_BASE", "http://localhost:11434")
+    base_url = (
+        os.environ.get("OLLAMA_BASE_URL")
+        or os.environ.get("OLLAMA_API_BASE")
+        or "http://localhost:11434"
+    )
     if not base_url:
         return []
 
@@ -178,7 +209,7 @@ async def discover_openai_compatible_models() -> List[DiscoveredModel]:
                 headers["Authorization"] = f"Bearer {api_key}"
 
             response = await client.get(
-                f"{base_url}/models",
+                openai_compatible_models_url(base_url),
                 headers=headers,
                 timeout=30.0,
             )
@@ -203,6 +234,76 @@ async def discover_openai_compatible_models() -> List[DiscoveredModel]:
 
     return models
 
+async def discover_google_models() -> List[DiscoveredModel]:
+    """
+    Fetch available models from Google Gemini API.
+
+    Uses the configured Google API key from the database credential or
+    GOOGLE_API_KEY environment variable.
+    """
+    # Model discovery is a provider operation, so it must enforce the same
+    # external-provider opt-in as model provisioning. This also loads a saved
+    # credential into the provider configuration before making the request.
+    await provision_provider_keys("google")
+
+    api_key = None
+
+    try:
+        credentials = await Credential.get_by_provider("google")
+        if credentials:
+            cred = credentials[0]
+            config = cred.to_esperanto_config()
+            api_key = config.get("api_key")
+    except Exception as e:
+        logger.warning(f"Failed to read google config from Credential: {e}")
+
+    if not api_key:
+        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
+
+    if not api_key:
+        logger.debug("No API key configured for Google provider — skipping discovery")
+        return []
+
+    models: List[DiscoveredModel] = []
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                "https://generativelanguage.googleapis.com/v1/models",
+                headers={"X-Goog-Api-Key": api_key},
+                timeout=15.0,
+            )
+            response.raise_for_status()
+            data = response.json()
+
+            for model_info in data.get("models", []):
+                model_name = model_info.get("name", "").replace("models/", "")
+                if not model_name:
+                    continue
+
+                # Classify model type using Google-specific patterns
+                model_type = "language"  # default
+                name_lower = model_name.lower()
+                for mt in ["embedding", "language"]:
+                    patterns = GOOGLE_GEMINI_MODELS.get(mt, [])
+                    if any(p in name_lower for p in patterns):
+                        model_type = mt
+                        break
+
+                models.append(
+                    DiscoveredModel(
+                        name=model_name,
+                        provider="google",
+                        model_type=model_type,
+                        description=model_info.get("displayName"),
+                    )
+                )
+    except httpx.HTTPStatusError as e:
+        logger.warning(f"Failed to discover Google models: HTTP {e.response.status_code}")
+    except Exception as exc:
+        logger.warning(f"Failed to discover Google models: {type(exc).__name__}")
+
+    return models
+
 
 # =============================================================================
 # Main Discovery Functions
@@ -212,6 +313,7 @@ async def discover_openai_compatible_models() -> List[DiscoveredModel]:
 PROVIDER_DISCOVERY_FUNCTIONS = {
     "ollama": discover_ollama_models,
     "openai_compatible": discover_openai_compatible_models,
+    "google": discover_google_models,
 }
 
 
@@ -225,9 +327,12 @@ async def discover_provider_models(provider: str) -> List[DiscoveredModel]:
     Returns:
         List of discovered models
     """
-    discover_func = PROVIDER_DISCOVERY_FUNCTIONS.get(provider)
+    provider_normalized = provider.lower().replace("-", "_")
+    await provision_provider_keys(provider_normalized)
+
+    discover_func = PROVIDER_DISCOVERY_FUNCTIONS.get(provider_normalized)
     if discover_func is None:
-        logger.warning(f"No discovery function for provider: {provider}")
+        logger.warning(f"No discovery function for provider: {provider_normalized}")
         return []
 
     return await discover_func()

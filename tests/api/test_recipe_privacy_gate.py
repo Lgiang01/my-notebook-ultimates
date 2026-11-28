@@ -67,7 +67,8 @@ async def test_execute_recipe_external_provider_blocked(monkeypatch) -> None:
             surreal_password="",
             surreal_namespace="",
             surreal_database="",
-            ollama_base_url=""
+            ollama_base_url="",
+            colab_ngrok_url="",
         )
 
     monkeypatch.setattr("api.recipe_service.get_settings", mock_settings)
@@ -102,7 +103,8 @@ async def test_execute_recipe_privacy_gate_blocked(monkeypatch) -> None:
             surreal_password="",
             surreal_namespace="",
             surreal_database="",
-            ollama_base_url=""
+            ollama_base_url="",
+            colab_ngrok_url="",
         )
 
     monkeypatch.setattr("api.recipe_service.get_settings", mock_settings)
@@ -151,7 +153,8 @@ async def test_execute_recipe_success(monkeypatch) -> None:
             surreal_password="",
             surreal_namespace="",
             surreal_database="",
-            ollama_base_url=""
+            ollama_base_url="",
+            colab_ngrok_url="",
         )
 
     monkeypatch.setattr("api.recipe_service.get_settings", mock_settings)

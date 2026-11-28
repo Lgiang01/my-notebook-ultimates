@@ -1,125 +1,125 @@
-# Tổng quan dự án My Notebook
+# Tổng quan Dự án My Notebook
 
-## 1. Bối cảnh và bài toán
+## 1. Định vị Báo cáo Khóa luận
 
-**My Notebook** là hệ thống quản lý tri thức cá nhân theo hướng **local-first**: dữ liệu, chỉ mục tìm kiếm và mô hình AI mặc định chạy trên máy của người dùng. Mục tiêu của dự án là tạo một trải nghiệm tương tự NotebookLM cho tài liệu cá nhân nhưng giảm tối đa rủi ro đưa dữ liệu riêng tư lên dịch vụ đám mây.
+**My Notebook** không được thiết kế như một sản phẩm thương mại hoàn chỉnh (production-ready) nhằm cạnh tranh với các giải pháp SaaS khổng lồ trên thị trường. Thay vào đó, đây là **một hệ thống thử nghiệm có kiến trúc đầy đủ nhằm minh họa và hiện thực các kỹ thuật AI hiện đại trong xử lý tri thức cá nhân local-first**.
 
-Bài toán chính của hệ thống gồm bốn nhóm:
+Đồ án này tập trung hiện thực một hệ thống mang phong cách NotebookLM nhằm chứng minh khả năng vận dụng các kiến thức cốt lõi của Khoa học máy tính và Trí tuệ nhân tạo, bao gồm:
+- Data pipeline và NLP preprocessing.
+- Chunking, Embedding và Vector Storage.
+- Kỹ thuật RAG (Retrieval-Augmented Generation).
+- LLM workflow orchestration (LangChain & LangGraph).
+- Thiết kế hệ thống AI có kiểm soát ranh giới dữ liệu (Privacy Gate).
 
-1. **Thu nhận tri thức cá nhân:** nạp tài liệu từ file, văn bản, URL hoặc Web Clipper vào một không gian làm việc có cấu trúc.
-2. **Tìm kiếm và hỏi đáp theo chứng cứ:** cho phép người dùng hỏi trên các tài liệu đã nạp, ưu tiên câu trả lời có nguồn dẫn.
-3. **Tự động hóa xử lý nội dung:** chạy các công thức AI như tóm tắt, trích xuất insight, tạo digest hoặc biến đổi nội dung.
-4. **Bảo vệ quyền riêng tư:** giữ dữ liệu trong máy cục bộ, quét thông tin nhạy cảm và chặn đường thoát dữ liệu không mong muốn.
+Bằng việc ép toàn bộ hệ thống (dữ liệu, vector index, LLM) phải chạy cục bộ trên máy cá nhân, hệ thống đối mặt và phải giải quyết trực tiếp các bài toán về giới hạn tài nguyên (RAM/VRAM), quản trị ngữ cảnh (Context budget), và kiểm soát tính xác thực của luồng dữ liệu (Citation generation). Sản phẩm phần mềm cuối cùng chính là phương tiện minh chứng cho những kiến thức này.
 
-Triết lý thiết kế không phải là thay thế hoàn toàn các hệ thống cloud AI mạnh hơn, mà là cung cấp một lựa chọn thực dụng cho dữ liệu cá nhân, tài liệu nội bộ, ghi chú học tập và các kho tri thức mà người dùng không muốn gửi ra ngoài.
+### 1.1. Bốn nhóm bài toán được giải quyết
+Để hiện thực hóa mục tiêu trên, dự án xây dựng các module để xử lý bốn bài toán chính:
+1. **Thu nhận tri thức cá nhân:** Nạp tài liệu từ file, văn bản, URL hoặc Web Clipper vào một không gian làm việc có cấu trúc.
+2. **Tìm kiếm và hỏi đáp theo chứng cứ:** RAG pipeline cho phép người dùng hỏi trên các tài liệu đã nạp, sinh câu trả lời có nguồn dẫn (citation tag).
+3. **Tự động hóa xử lý nội dung:** Áp dụng luồng đồ thị (Stateful Graph) để tự động hóa trích xuất insight, tóm tắt, biến đổi nội dung qua các công thức (Recipes).
+4. **Bảo vệ quyền riêng tư:** Thiết lập các "chốt chặn bảo mật" (Privacy scanner, Safe export) ngay tại biên hệ thống nhằm ngăn chặn dữ liệu rò rỉ khi tương tác với AI.
 
-## 2. Phạm vi hệ thống
+### 1.2. Các Báo cáo Chuyên đề và Đối sánh Chuyên sâu
+Để cung cấp cái nhìn chi tiết và khoa học nhất về kiến trúc hệ thống, hệ thống tài liệu luận văn bổ sung 3 chuyên đề chuyên sâu gắn liền với mã nguồn thực tế:
+- **[`01-rag-ocr-langgraph-deepdive.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/01-rag-ocr-langgraph-deepdive.md):** Phân tích chuyên sâu RAG Pipeline, OCR Extraction, Ingestion Pipeline và Điều phối Luồng Đồ thị LangGraph.
+- **[`02-ai-generation-podcast-tts.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/02-ai-generation-podcast-tts.md):** Phân tích chi tiết quy trình Sinh văn bản AI (Ask Graph, Context Pack), Sinh tóm tắt (Transformation Graph), Sinh kịch bản Podcast đa phân đoạn và Tổng hợp âm thanh Gemini TTS.
+- **[`03-comparison-notebooklm.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/03-comparison-notebooklm.md):** Báo cáo đối sánh chi tiết giữa My Notebook và Google NotebookLM về mặt kiến trúc, tính quyền riêng tư, chi phí vận hành và khả năng tuỳ biến.
 
-Mã nguồn được chia thành các vùng chức năng chính:
+## 2. Bảng Ánh xạ Kiến thức và Codebase
 
-| Vùng mã nguồn | Vai trò |
-| --- | --- |
-| `frontend/` | Giao diện Next.js/React cho dashboard, notebook workspace, studio, settings và các thao tác người dùng. |
-| `api/` | FastAPI gateway, router nghiệp vụ, dịch vụ inbox, notebook, context pack, recipe, privacy, export, digest và podcast. |
-| `my_notebook/domain/` | Các thực thể nghiệp vụ như `Notebook`, `Source`, `Note`, `ContextPack`, `RecipeRun`, `Credential`. |
-| `my_notebook/database/` | Kết nối SurrealDB, migration SurrealQL, function tìm kiếm vector/toàn văn bản và quản lý schema. |
-| `my_notebook/graphs/` | Các đồ thị LangGraph cho ingestion, hỏi đáp, chat nguồn, transformation và personal agent workflow. |
-| `my_notebook/ai/` | Phát hiện, quản lý và cấp phát mô hình local qua Ollama hoặc endpoint OpenAI-compatible nội bộ. |
-| `my_notebook/utils/` | Tiện ích bảo mật, mã hóa, đếm token, xây context, xử lý privacy scan và lỗi. |
-| `prompts/` | Prompt template tách khỏi code để điều chỉnh hành vi AI theo từng workflow. |
-| `docs/thesis/` | Bộ tài liệu phục vụ luận văn, mô tả thiết kế, trạng thái triển khai và kế hoạch đánh giá. |
+Báo cáo khóa luận này đánh giá sự thành công thông qua mức độ vận dụng lý thuyết vào thực tế. Dưới đây là bảng tổng hợp các kiến thức/kỹ thuật đã học được áp dụng vào dự án và minh chứng trong codebase:
 
-## 3. Nguyên tắc local-first
+| Kiến thức/Kỹ thuật | Module thể hiện | Kết quả đã có trong codebase & Tài liệu chi tiết |
+| --- | --- | --- |
+| **NLP/Text processing** | `content-core`, source pipeline | Trích xuất văn bản từ nguồn đầu vào, chuẩn hóa và lưu `source.full_text`. ([`01-rag-ocr-langgraph-deepdive.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/01-rag-ocr-langgraph-deepdive.md)) |
+| **Chunking** | Data pipeline / embedding job | Tài liệu được chia nhỏ thành các chunk dựa trên token budget. |
+| **Embedding** | Ollama embedding + `source_embedding` | Chuyển đổi văn bản thành vector, lưu trữ phục vụ retrieval. |
+| **Vector Search** | SurrealDB `fn::vector_search` | Truy xuất các chunk có độ tương đồng ngữ nghĩa với câu hỏi. |
+| **BM25/Text Search** | SurrealDB text index / `fn::text_search` | Hỗ trợ truy vấn chính xác theo keyword hoặc mã số. |
+| **RAG & Citation** | Ask/Chat pipeline | Quy trình hỏi đáp: lấy ngữ cảnh → ghép prompt → sinh câu trả lời có thẻ trích dẫn `[source:id]`. ([`01-rag-ocr-langgraph-deepdive.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/01-rag-ocr-langgraph-deepdive.md)) |
+| **Context Management** | `ContextPack` & `token_utils` | Ước lượng token và cắt giảm context theo giới hạn của model cục bộ. ([`02-ai-generation-podcast-tts.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/02-ai-generation-podcast-tts.md)) |
+| **LLM Orchestration** | LangChain model adapter & `Prompter` | Chuẩn hóa interface gọi mô hình, quản lý Jinja prompt template và output parser. |
+| **Workflow Orchestration** | LangGraph graphs | Điều phối luồng xử lý nhiều bước có trạng thái (`source_graph`, `ask_graph`, `transformation_graph`). |
+| **Multi-Agent System** | `multi_agent_graph` | Phân rã vai trò: Researcher → Critic → Writer để tăng chất lượng và hậu kiểm. |
+| **Podcast Scripting & TTS** | `podcast_service.py` | Sinh kịch bản thoại JSON qua Jinja templates, tổng hợp audio WAV bằng Google Gemini TTS. ([`02-ai-generation-podcast-tts.md`](file:///home/nhattu/WorkSpace/MyProjects/my-notebook-ultimates/docs/thesis/02-ai-generation-podcast-tts.md)) |
+| **Privacy/Safety** | Privacy Gate, Safe Export | Quét regex chặn secret, redaction (che mờ) thông tin nhạy cảm. |
+| **Traceability** | `RecipeRun`, `AgentWorkflowRun` | Lưu lại trạng thái, đầu ra (Note), và siêu dữ liệu (metadata) nguồn gốc. |
+| **UI Evidence Workflow** | Evidence Workspace (Frontend) | Giao diện chọn source/note để tạo context pack và chạy recipe trực quan. |
 
-Hệ thống vận hành theo ba nguyên tắc:
+## 3. Kiến trúc hệ thống dạng tầng (Layered Architecture)
+
+Mặc dù là hệ thống thử nghiệm, dự án tuân thủ thiết kế phân tầng rõ rệt để tách bạch các vùng trách nhiệm xử lý:
 
 ```mermaid
 flowchart TD
-    A[Local-first by default] --> B[Lưu trữ cục bộ]
-    A --> C[Suy luận AI cục bộ]
-    A --> D[Kiểm soát biên dữ liệu]
-    B --> B1[SurrealDB]
-    B --> B2[Thư mục data/]
-    C --> C1[Ollama]
-    C --> C2[Embedding model local]
-    D --> D1[allow_external_providers = False]
-    D --> D2[Privacy scan]
-    D --> D3[Safe export]
+    subgraph UI["1. Lớp giao diện (Frontend Cockpit)"]
+        A[Next.js Dashboard / Notebook Workspace / Studio / Settings]
+    end
+    subgraph API["2. Lớp ứng dụng & Dịch vụ (Application Layer)"]
+        B[FastAPI Gateway / REST API Routers / Background Tasks]
+        C[Services: Inbox, ContextPack, Podcast, Daily Digest, Export, Privacy]
+    end
+    subgraph WF["3. Lớp điều phối Workflow (Orchestration Layer)"]
+        D[LangGraph: source_graph, ask_graph, transformation_graph, multi_agent_graph]
+    end
+    subgraph AB["4. Lớp trừu tượng hóa mô hình (AI Abstraction Layer)"]
+        E[LangChain Client / Local Model Adapters / Prompter Jinja Templates]
+    end
+    subgraph INF["5. Hạ tầng cục bộ & Synthesis Engine (Local Infrastructure & Engines)"]
+        F[(SurrealDB - Vector / Checkpoints)]
+        G[Ollama - Local LLM / Embedding Engine]
+        H[Google Gemini TTS Engine / Audio Artifacts]
+    end
+
+    A <-->|REST API / SSE| B
+    B <--> C
+    C <--> D
+    D <--> E
+    E <--> F
+    E <--> G
+    C <--> H
+    C <--> F
 ```
 
-1. **Dữ liệu nằm trong máy người dùng:** tài liệu nguồn, ghi chú, vector embedding, trace recipe và credential được lưu trong SurrealDB hoặc thư mục dữ liệu cục bộ.
-2. **Mô hình mặc định là local:** Ollama là đường chạy chính cho LLM và embedding. Provider bên ngoài bị chặn ở tầng cấu hình nếu không được chủ động mở rộng.
-3. **Dữ liệu nhạy cảm được kiểm soát ở biên:** hệ thống có middleware xác thực, privacy scanner, mã hóa credential và quy trình export có bước làm sạch dữ liệu.
+## 4. Kết quả đạt được
 
-## 4. Trạng thái triển khai hiện tại
+Hệ thống đã hiện thực hóa thành công một pipeline xử lý tri thức local-first gồm các thành phần sau:
 
-Bảng dưới đây phân biệt giữa phần đã có trong code, phần mới ở mức thử nghiệm và phần cần bổ sung trước khi vận hành rộng.
+### 4.1. Kết quả về xử lý dữ liệu
+- Có pipeline ingest hỗ trợ nạp tài liệu từ văn bản, URL, file PDF/TXT.
+- Có lưu trữ cấu trúc `Source`, `Note`.
+- Đã có luồng trích xuất văn bản thô (`source.full_text`), chia chunk tự động và nhúng embedding nền.
+- Có vector index và text index cơ bản hoạt động trên SurrealDB.
 
-| Nhóm chức năng | Trạng thái | Ghi chú |
-| --- | --- | --- |
-| FastAPI backend, CORS, middleware xác thực | Đã triển khai | Các router chính nằm trong `api/`; xác thực bearer/password và clipper token được kiểm soát ở middleware. |
-| SurrealDB schema và migration | Đã triển khai | Có migration cho notebook, source, note, embedding, search function, credential, digest và podcast metadata. |
-| Frontend dashboard và notebook workspace | Đã triển khai | Giao diện ba cột hỗ trợ xem nguồn/ghi chú, chat, tạo context pack, chạy recipe và export. |
-| Privacy scan và safe export | Đã triển khai | Có regex scanner, redaction và chặn xuất dữ liệu nhạy cảm theo cấu hình. |
-| Mã hóa credential | Đã triển khai | Dùng Fernet qua `MY_NOTEBOOK_ENCRYPTION_KEY`; hệ thống chặn khóa mặc định yếu. |
-| Ingestion văn bản và URL | Đã triển khai một phần | Luồng `source_graph` và `content-core` đã xử lý nội dung văn bản; chất lượng phụ thuộc parser và cấu hình nguồn đầu vào. |
-| Embedding và vector search | Đã triển khai một phần | Schema `source_embedding` và function `fn::vector_search` đã có; pipeline embedding cần được kiểm tra với model local và worker thực tế trước khi công bố. |
-| RAG/citation | Đã triển khai một phần | API ask/chat đã dùng context được chọn hoặc vector search; citation hiện dựa trên prompt và regex extraction, chưa có hậu kiểm bắt buộc cho mọi ID. |
-| Recipe/Personal Agent | Đã triển khai một phần | Có LangGraph workflow, context pack, trace metadata và note đầu ra; cần bổ sung hàng đợi tài nguyên và đánh giá ổn định với nhiều recipe đồng thời. |
-| Daily Digest | Đã triển khai một phần | Có service tạo digest local-first và ghi log; cần benchmark thực tế về chất lượng và thời gian chạy. |
-| Podcast/Audio overview | Thử nghiệm | Có bảng dữ liệu và workflow tạo nội dung podcast; file âm thanh hiện vẫn cần được kiểm tra/tích hợp TTS hoàn chỉnh trước khi mô tả như tính năng production. |
-| Đánh giá thực nghiệm | Chưa hoàn tất | Cần bộ golden dataset 30-50 câu hỏi và đo các chỉ số retrieval, citation, hallucination, ingestion, latency, tokens/second. |
+### 4.2. Kết quả về RAG
+- Có tính năng hỏi đáp chỉ dùng các source/note được chỉ định thủ công (ưu tiên chứng cứ).
+- Có vector search tự động cho tìm kiếm ngữ cảnh khi không chỉ định chứng cứ.
+- Có fallback xử lý ngoại lệ khi truy xuất lỗi hoặc rỗng.
+- Có prompt grounding yêu cầu mô hình đính kèm citation tag.
+- Có logic trích xuất (extraction) citation tag từ câu trả lời của mô hình.
 
-## 5. Phân tích nút thắt tài nguyên cục bộ
+### 4.3. Kết quả về Workflow AI & Podcast Generation
+- Đã định nghĩa và thực thi thành công các đồ thị LangGraph: `Source Graph`, `Ask Graph`, `Transformation Graph`, `Multi-Agent Graph`.
+- Hỗ trợ sinh Podcast đa phân đoạn: Outline -> Transcript (Solo / Multi-speaker) -> Gemini TTS Synthesis (`.wav`).
+- Có lưu metadata (trace) cho từng công việc để phục vụ truy vết dữ liệu (audit).
 
-Điểm khác biệt lớn nhất giữa hệ thống local-first và hệ thống cloud-first là toàn bộ chi phí tính toán dồn vào máy người dùng. Vì vậy, vận hành sản phẩm không chỉ là chạy được API và giao diện, mà còn phải kiểm soát **RAM, VRAM, CPU, IO ổ đĩa và số tiến trình suy luận AI**.
+### 4.4. Kết quả về Local-first & Safety
+- Ollama đóng vai trò là đường chạy LLM độc lập hoàn toàn.
+- SurrealDB đóng vai trò cơ sở dữ liệu và lưu checkpoint đa mô hình cục bộ.
+- Có `Privacy Gate` quét chặn bí mật (secrets).
+- Có `Safe Export` với tùy chọn làm sạch/loại bỏ ghi chú nhạy cảm.
 
-### 5.1. Tranh chấp RAM/VRAM giữa SurrealDB và Ollama
+### 4.5. Kết quả về UI/UX
+- Đã triển khai workspace ba cột (Danh sách chứng cứ - Khung Chat/Recipe - Khung Nội dung nguồn).
+- Giao diện cho phép gom nhóm chứng cứ (Context Pack) và tạo Podcast trong Studio.
+- Hiển thị kết quả (Note), câu trả lời, trình phát âm thanh (Audio player) và siêu dữ liệu vết (Trace metadata).
 
-SurrealDB cần RAM cho kết nối, cache, dữ liệu tài liệu, index BM25 và mảng embedding. Ollama cần RAM/VRAM để nạp trọng số mô hình, giữ KV cache và xử lý context window. Khi người dùng vừa ingest tài liệu lớn vừa chạy recipe hoặc hỏi đáp, hai nhóm tiến trình này có thể cạnh tranh tài nguyên.
+## 5. Phạm vi không thực hiện (Out of Scope)
+Để tập trung minh chứng các kiến thức cốt lõi của khóa luận, hệ thống chủ động không thực hiện các chức năng sau:
+- **Hệ thống SaaS nhiều người dùng:** Dự án là Single-user local-first, không có thiết kế phân quyền nhóm hay đồng bộ cloud trực tuyến.
+- **Tối ưu hóa OCR ở cấp độ nhận dạng cao:** OCR chỉ được tích hợp như một nhánh xử lý phụ thuộc thư viện cho file ảnh/scan. Việc làm sạch nhiễu quang học không phải là trọng tâm.
+- **Đóng gói sản phẩm thương mại:** Không có installer hoàn chỉnh kiểu "1-click install" hay quản lý bộ nhớ ở mức hệ điều hành. Hệ thống cần được cài đặt thông qua môi trường phát triển (Python/Node/Docker).
+- **Benchmarking tải lớn:** Hệ thống không được thiết kế để chịu tải (High Load) với hàng ngàn request đồng thời, do giới hạn vật lý của Local LLM.
 
-Rủi ro thực tế:
-
-- **OOM RAM:** máy thiếu bộ nhớ khi SurrealDB giữ nhiều dữ liệu/index và Ollama nạp model lớn.
-- **OOM VRAM:** model chạy GPU vượt dung lượng VRAM, đặc biệt khi context dài hoặc nhiều request cùng lúc.
-- **Độ trễ tăng mạnh:** CPU bị chia sẻ giữa extraction, embedding và generation.
-- **Swap/IO nghẽn:** hệ điều hành chuyển sang swap, khiến toàn bộ UI có cảm giác treo.
-
-Vì vậy, tài liệu vận hành cần ghi rõ cấu hình tối thiểu và cấu hình khuyến nghị theo model:
-
-| Cấu hình | Mục tiêu |
-| --- | --- |
-| 16 GB RAM, không GPU rời | Chạy thử, tài liệu nhỏ, model nhỏ, không chạy nhiều tác vụ song song. |
-| 32 GB RAM, GPU 8-12 GB VRAM | Vận hành cá nhân ổn định hơn với model 7B/8B và embedding local. |
-| 64 GB RAM, GPU 16 GB+ VRAM | Phù hợp ingest nhiều tài liệu, context dài và chạy recipe định kỳ. |
-
-### 5.2. Nhu cầu hàng đợi suy luận tuần tự
-
-Code hiện tại có các workflow bất đồng bộ và frontend có thể gửi nhiều thao tác gần nhau: ask, chat, recipe, digest, podcast hoặc embedding job. Tuy nhiên, với local LLM, “đồng thời” không phải lúc nào cũng tốt. Hai request LLM song song có thể làm giảm tokens/second hoặc gây hết VRAM.
-
-Trước khi công bố cho người dùng non-tech, nên bổ sung một tầng điều phối tài nguyên:
-
-1. **Global inference queue:** mọi tác vụ gọi LLM đi qua một hàng đợi chung.
-2. **Semaphore theo loại model:** ví dụ chỉ cho phép 1 request generation và 1 request embedding chạy cùng lúc trên máy yếu.
-3. **Ưu tiên tác vụ tương tác:** câu hỏi chat của người dùng được ưu tiên hơn recipe nền hoặc batch embedding.
-4. **Timeout và cancel:** tác vụ lâu quá ngưỡng phải có trạng thái thất bại rõ ràng, không để frontend polling vô hạn.
-5. **Cảnh báo tài nguyên:** UI hiển thị “đang có tác vụ AI chạy” thay vì cho người dùng bấm liên tục.
-
-### 5.3. Khóa tài nguyên và trạng thái chạy
-
-Hệ thống đã có `asyncio.Lock` để bảo vệ kết nối SurrealDB trong backend. Đây là khóa kết nối cơ sở dữ liệu, không phải khóa suy luận mô hình. Vì vậy vẫn cần một cơ chế riêng cho các tác vụ AI:
-
-- khóa hoặc semaphore cho Ollama generation;
-- hàng đợi embedding khi ingest nhiều nguồn;
-- trạng thái job bền vững trong DB để khôi phục sau khi backend restart;
-- giới hạn kích thước context trước khi gọi mô hình.
-
-Các điểm này nên được xem là hạng mục hardening trước khi phát hành bản dùng rộng rãi.
-
-## 6. Kết luận phạm vi luận văn
-
-My Notebook đã có nền tảng local-first rõ ràng: backend, frontend, lưu trữ, workflow AI, privacy gate và workspace chứng cứ. Phần cần nhấn mạnh trong luận văn là hệ thống đã chứng minh được kiến trúc khả thi cho AI knowledge cockpit chạy cục bộ, đồng thời vẫn cần hoàn thiện ba lớp trước khi công bố như sản phẩm đại trà:
-
-1. **Đánh giá định lượng:** đo chất lượng RAG, citation, hallucination và hiệu năng local.
-2. **Điều phối tài nguyên:** hàng đợi AI, giới hạn concurrency và cảnh báo OOM.
-3. **Đóng gói vận hành:** installer hoặc Docker Compose/desktop launcher để người dùng non-tech không phải chạy nhiều lệnh thủ công.
+Đây là cơ sở thực tiễn minh chứng rằng các kỹ thuật AI hiện đại không chỉ tồn tại trên lý thuyết hoặc trên mây (cloud), mà hoàn toàn có thể được tổ chức thành một cấu trúc mạch lạc, có phương pháp luận ngay tại máy cá nhân.

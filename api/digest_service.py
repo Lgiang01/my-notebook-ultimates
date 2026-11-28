@@ -7,10 +7,12 @@ from loguru import logger
 from my_notebook.database.repository import repo_query
 from my_notebook.domain.notebook import Note
 from my_notebook.ai.models import model_manager
+from my_notebook.ai.provision import provision_langchain_model
 from my_notebook.exceptions import ConfigurationError, SecurityError
 from my_notebook.config import get_settings
 from api.privacy_service import check_privacy_gate
 from my_notebook.utils.privacy_scan import redact_text_for_privacy
+from my_notebook.utils.text_utils import clean_thinking_content, extract_text_content
 
 DIGEST_ORIGIN = "daily_digest"
 
@@ -165,7 +167,28 @@ async def _check_digest_privacy_gate(
             "chuẩn bị tạo Daily Digest. Chốt chặn bảo mật (Privacy Gate) đã từ chối request này."
         )
 
-async def _get_digest_model() -> Any:
+def _to_langchain_chat_model(model: Any) -> Any:
+    """Adapt the Esperanto language-model wrapper to LangChain's chat interface."""
+    if callable(getattr(model, "ainvoke", None)) and not hasattr(model, "to_langchain"):
+        return model
+
+    convert = getattr(model, "to_langchain", None)
+    if callable(convert):
+        langchain_model = convert()
+        if callable(getattr(langchain_model, "ainvoke", None)):
+            return langchain_model
+        inner_model = getattr(langchain_model, "model", None) or getattr(langchain_model, "lc_model", None)
+        if inner_model and callable(getattr(inner_model, "ainvoke", None)):
+            return inner_model
+
+    if callable(getattr(model, "ainvoke", None)):
+        return model
+
+    raise ConfigurationError("Mô hình Daily Digest đã cấu hình không hỗ trợ gọi bất đồng bộ ainvoke.")
+
+
+async def _get_digest_model(content: str = "") -> Any:
+    """Get the provisioned LangChain Chat model for Daily Digest generation."""
     model = await model_manager.get_default_model("chat")
     if not model:
         model = await model_manager.get_default_model("transformation")
@@ -174,7 +197,7 @@ async def _get_digest_model() -> Any:
             "Không tìm thấy mô hình AI mặc định được cấu hình. "
             "Vui lòng thiết lập mô hình mặc định trong Cài đặt."
         )
-    return model
+    return _to_langchain_chat_model(model)
 
 async def _generate_digest_content(
     *,
@@ -190,15 +213,8 @@ async def _generate_digest_content(
 
     try:
         response = await model.ainvoke(messages)
-        digest_content = response.content
-
-        if "<think>" in digest_content:
-            digest_content = re.sub(
-                r"<think>.*?</think>",
-                "",
-                digest_content,
-                flags=re.DOTALL
-            ).strip()
+        raw_content = extract_text_content(response.content)
+        digest_content = clean_thinking_content(raw_content)
 
         return digest_content
     except Exception as e:
@@ -243,7 +259,7 @@ async def generate_daily_digest() -> Note:
             notes_context=notes_context_clean
         )
         
-        model = await _get_digest_model()
+        model = await _get_digest_model(human_prompt)
         tokens_used = count_tokens(system_prompt + human_prompt)
         logger.info(f"Sending request to AI model (approx. {tokens_used} tokens)...")
 

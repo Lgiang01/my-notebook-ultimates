@@ -26,15 +26,35 @@ from my_notebook.exceptions import ConfigurationError
 # Maps provider names to their environment variable names.
 # This is the single source of truth for provider-to-env-var mapping.
 
+# Providers always allowed without ALLOW_EXTERNAL_PROVIDERS.
+_ALWAYS_ALLOWED_PROVIDERS = frozenset({"ollama", "openai_compatible"})
+# Providers allowed only when ALLOW_EXTERNAL_PROVIDERS=true.
+_EXTERNAL_PROVIDERS = frozenset({"google"})
+
 PROVIDER_CONFIG = {
     # URL-based providers
     "ollama": {
-        "env_var": "OLLAMA_API_BASE",
+        "env_var": "OLLAMA_BASE_URL",
+        "base_url_env": "OLLAMA_BASE_URL",
     },
     "openai_compatible": {
         "env_var": "OPENAI_COMPATIBLE_API_KEY",
     },
+    "google": {
+        "env_var": "GOOGLE_API_KEY",
+        "env_fallbacks": ("GEMINI_API_KEY",),
+    },
 }
+
+
+def _get_environment_value(config_info: dict[str, object]) -> tuple[str | None, str | None]:
+    """Return first configured provider environment value and its variable name."""
+    env_vars = (config_info["env_var"], *config_info.get("env_fallbacks", ()))
+    for env_var in env_vars:
+        value = os.environ.get(env_var)
+        if value:
+            return env_var, value
+    return None, None
 
 
 async def _get_default_credential(provider: str) -> Optional[Credential]:
@@ -59,8 +79,18 @@ async def get_api_key(provider: str) -> Optional[str]:
         API key string or None if not configured
     """
     provider_lower = provider.lower().replace("-", "_")
-    if provider_lower not in ("ollama", "openai_compatible"):
-        raise ConfigurationError("Cloud AI providers are disabled by local privacy policy.")
+    if provider_lower not in _ALWAYS_ALLOWED_PROVIDERS:
+        if provider_lower in _EXTERNAL_PROVIDERS:
+            from my_notebook.config import get_settings
+
+            if not get_settings().allow_external_providers:
+                raise ConfigurationError(
+                    f"Provider '{provider}' requires ALLOW_EXTERNAL_PROVIDERS=true in .env."
+                )
+        else:
+            raise ConfigurationError(
+                "Cloud AI providers are disabled by local privacy policy."
+            )
 
     cred = await _get_default_credential(provider_lower)
     if cred and cred.api_key:
@@ -70,7 +100,7 @@ async def get_api_key(provider: str) -> Optional[str]:
     # Fall back to environment variable
     config_info = PROVIDER_CONFIG.get(provider_lower)
     if config_info:
-        env_value = os.environ.get(config_info["env_var"])
+        _env_var, env_value = _get_environment_value(config_info)
         if env_value:
             logger.debug(f"Using {provider} API key from environment variable")
         return env_value
@@ -94,6 +124,11 @@ async def _provision_simple_provider(provider: str) -> bool:
 
     cred = await _get_default_credential(provider_lower)
     if not cred:
+        source_env, fallback_value = _get_environment_value(config_info)
+        if source_env and source_env != env_var:
+            os.environ[env_var] = fallback_value
+            logger.debug(f"Set {env_var} from compatible environment variable")
+            return True
         return False
 
     # Set API key / primary env var
@@ -103,9 +138,11 @@ async def _provision_simple_provider(provider: str) -> bool:
 
     # Set base URL if present
     if cred.base_url:
-        provider_upper = provider_lower.upper()
-        os.environ[f"{provider_upper}_API_BASE"] = cred.base_url
-        logger.debug(f"Set {provider_upper}_API_BASE from Credential")
+        base_url_env = config_info.get(
+            "base_url_env", f"{provider_lower.upper()}_API_BASE"
+        )
+        os.environ[base_url_env] = cred.base_url
+        logger.debug(f"Set {base_url_env} from Credential")
 
     return True
 
@@ -231,13 +268,23 @@ async def provision_provider_keys(provider: str) -> bool:
     # Normalize provider name
     provider_lower = provider.lower().replace("-", "_")
 
-    if provider_lower not in ("ollama", "openai_compatible"):
-        raise ConfigurationError("Cloud AI providers are disabled by local privacy policy.")
+    if provider_lower not in _ALWAYS_ALLOWED_PROVIDERS:
+        if provider_lower in _EXTERNAL_PROVIDERS:
+            from my_notebook.config import get_settings
+
+            if not get_settings().allow_external_providers:
+                raise ConfigurationError(
+                    f"Provider '{provider}' requires ALLOW_EXTERNAL_PROVIDERS=true in .env."
+                )
+        else:
+            raise ConfigurationError(
+                "Cloud AI providers are disabled by local privacy policy."
+            )
 
     if provider_lower == "openai_compatible":
         return await _provision_openai_compatible()
 
-    # Handle simple providers
+    # Handle simple providers (ollama, google, etc.)
     return await _provision_simple_provider(provider_lower)
 
 

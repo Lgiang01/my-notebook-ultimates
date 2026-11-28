@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { fetchBackendHealth, healthStatusLabel } from "./health";
+import { fetchBackendHealth, getApiBaseUrl, healthStatusLabel } from "./health";
 
 function jsonResponse(body: unknown, init: ResponseInit = {}) {
   return new Response(JSON.stringify(body), {
@@ -11,6 +11,10 @@ function jsonResponse(body: unknown, init: ResponseInit = {}) {
 }
 
 describe("fetchBackendHealth", () => {
+  it("uses the My Notebook API port by default", () => {
+    expect(getApiBaseUrl()).toBe("http://127.0.0.1:5055");
+  });
+
   it("returns online when backend health is ok", async () => {
     const fetcher = vi.fn().mockResolvedValue(jsonResponse({ status: "ok" }));
 
@@ -41,4 +45,3 @@ describe("healthStatusLabel", () => {
     expect(healthStatusLabel("offline")).toBe("API offline");
   });
 });
-

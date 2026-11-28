@@ -64,3 +64,10 @@ pnpm-debug.log*
 .claude/settings.local.json
 .claude/memory/
 .claude/.cache/
+
+# Antigravity CLI project rules and custom agents
+!AGENTS.md
+!.agents/
+.agents/local/
+.agents/**/*.local.*
+

@@ -7,11 +7,20 @@ import {
   RecipeRun, 
   triggerRecipeRun, 
   getRecipeRun,
-  getNote
+  getNote,
+  RecipeApiError
 } from "@/lib/api/recipes";
-import { listNotebooks, Notebook, createContextPack } from "@/lib/api/context-packs";
+import { 
+  listNotebooks, 
+  Notebook, 
+  createContextPack,
+  getNotebookData,
+  getSourceDetail,
+  Source
+} from "@/lib/api/context-packs";
 import { createInboxItem } from "@/lib/api/inbox";
 import { createNote } from "@/lib/api/notes";
+import { NotificationModal, NotificationState, NotificationType } from "@/components/NotificationModal";
 import { 
   Play, 
   Sparkles, 
@@ -21,8 +30,12 @@ import {
   Loader2,
   FileCode,
   ArrowRight,
-  Save
+  Save,
+  BookOpen,
+  Eye,
+  Edit3
 } from "lucide-react";
+import { AssistantAnswer } from "@/components/AssistantAnswer";
 
 export function StudioWorkspace() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
@@ -30,28 +43,37 @@ export function StudioWorkspace() {
   const [notebooks, setNotebooks] = useState<Notebook[]>([]);
   const [selectedNotebookId, setSelectedNotebookId] = useState("");
   
-  // Input states
-  const [inputMode, setInputMode] = useState<"text" | "mock-file">("text");
+  // Input & Real Source states
+  const [inputMode, setInputMode] = useState<"text" | "notebook-source">("notebook-source");
   const [rawText, setRawText] = useState("");
-  const [mockFiles, setMockFiles] = useState<{id: string, name: string, content: string}[]>([
-    {
-      id: "f-1",
-      name: "Tài liệu thiết kế database.txt",
-      content: "SurrealDB là cơ sở dữ liệu đa mô hình local-first. Thiết kế table schema của chúng ta bao gồm: schema_migrations, notebook, source, note. Mỗi record chứa khóa ID và metadata trace."
-    },
-    {
-      id: "f-2",
-      name: "Ghi chép họp nhóm.md",
-      content: "Quyết định: Gate 0 phải pass qua health và readiness API check. Cần cài đặt Next.js App Router trước tuần sau. PrivacyIndicator phải tự động đọc config từ API."
-    }
-  ]);
-  const [selectedFileId, setSelectedFileId] = useState("");
+  const [notebookSources, setNotebookSources] = useState<Source[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState("");
+  const [selectedSourceDetail, setSelectedSourceDetail] = useState<Source | null>(null);
+  const [isLoadingSources, setIsLoadingSources] = useState(false);
 
   // Run states
   const [activeRun, setActiveRun] = useState<RecipeRun | null>(null);
   const [runProgress, setRunProgress] = useState(0);
   const [draftContent, setDraftContent] = useState("");
+  const [isEditingDraft, setIsEditingDraft] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
+
+  const [notification, setNotification] = useState<NotificationState>({
+    isOpen: false,
+    type: "success",
+    title: "",
+    message: ""
+  });
+
+  const showNotification = (type: NotificationType, title: string, message: string, details?: string) => {
+    setNotification({
+      isOpen: true,
+      type,
+      title,
+      message,
+      details
+    });
+  };
 
   const isMountedRef = useRef(true);
   const isRunningRef = useRef(false);
@@ -81,48 +103,106 @@ export function StudioWorkspace() {
     };
   }, []);
 
+  // Fetch real sources when selected notebook changes
+  useEffect(() => {
+    if (!selectedNotebookId) return;
+    async function loadSources() {
+      setIsLoadingSources(true);
+      try {
+        const data = await getNotebookData(selectedNotebookId);
+        if (!isMountedRef.current) return;
+        const srcs = data.sources || [];
+        setNotebookSources(srcs);
+        if (srcs.length > 0) {
+          const firstId = srcs[0].id;
+          setSelectedSourceId(firstId);
+          try {
+            const detail = await getSourceDetail(firstId);
+            if (isMountedRef.current) setSelectedSourceDetail(detail);
+          } catch {
+            if (isMountedRef.current) setSelectedSourceDetail(srcs[0]);
+          }
+        } else {
+          setSelectedSourceId("");
+          setSelectedSourceDetail(null);
+        }
+      } catch (err) {
+        console.error("Failed to load notebook sources", err);
+      } finally {
+        if (isMountedRef.current) setIsLoadingSources(false);
+      }
+    }
+    loadSources();
+  }, [selectedNotebookId]);
+
+  const handleSelectSourceId = async (sourceId: string) => {
+    setSelectedSourceId(sourceId);
+    const found = notebookSources.find(s => s.id === sourceId);
+    if (found) setSelectedSourceDetail(found);
+    try {
+      const detail = await getSourceDetail(sourceId);
+      if (isMountedRef.current) setSelectedSourceDetail(detail);
+    } catch (err) {
+      console.error("Failed to fetch source detail", err);
+    }
+  };
+
   const handleRunRecipe = async () => {
     if (!selectedRecipe || isRunningRef.current) return;
-    
-    const textToProcess = inputMode === "text" 
-      ? rawText 
-      : (mockFiles.find(f => f.id === selectedFileId)?.content || "");
 
-    if (!textToProcess.trim()) {
-      alert("Vui lòng nhập nội dung thô hoặc chọn file!");
-      return;
+    let targetSourceId = "";
+
+    if (inputMode === "text") {
+      if (!rawText.trim()) {
+        showNotification("error", "Thiếu nội dung", "Vui lòng nhập văn bản thô vào ô bên dưới!");
+        return;
+      }
+
+      isRunningRef.current = true;
+      setDraftContent("");
+      setRunProgress(10);
+      setActiveRun({
+        id: `run-${Math.random().toString(36).substr(2, 9)}`,
+        recipeId: selectedRecipe.id,
+        status: "running",
+        createdAt: new Date().toISOString()
+      });
+
+      try {
+        setRunProgress(20);
+        const sourceTitle = `Studio Text Source - ${selectedRecipe.name} (${new Date().toLocaleTimeString("vi-VN")})`;
+        const sourceData = await createInboxItem(sourceTitle, rawText, selectedNotebookId || undefined);
+        targetSourceId = sourceData.id;
+      } catch (err) {
+        showNotification("error", "Lỗi tạo nguồn", err instanceof Error ? err.message : String(err));
+        isRunningRef.current = false;
+        return;
+      }
+    } else {
+      if (!selectedSourceId) {
+        showNotification("error", "Chưa chọn nguồn", "Vui lòng chọn một tài liệu nguồn từ danh sách Sổ tay!");
+        return;
+      }
+      targetSourceId = selectedSourceId;
+      isRunningRef.current = true;
+      setDraftContent("");
+      setRunProgress(10);
+      setActiveRun({
+        id: `run-${Math.random().toString(36).substr(2, 9)}`,
+        recipeId: selectedRecipe.id,
+        status: "running",
+        createdAt: new Date().toISOString()
+      });
     }
 
-    isRunningRef.current = true;
-    setDraftContent("");
-    setRunProgress(10);
-    
-    const tempRunId = `run-${Math.random().toString(36).substr(2, 9)}`;
-    setActiveRun({
-      id: tempRunId,
-      recipeId: selectedRecipe.id,
-      status: "running",
-      createdAt: new Date().toISOString()
-    });
-
     try {
-      // a. Tạo một Source mới
-      if (isMountedRef.current) setRunProgress(20);
-      const sourceTitle = `Studio Source - ${selectedRecipe.name} (${new Date().toLocaleTimeString()})`;
-      const sourceData = await createInboxItem(sourceTitle, textToProcess, selectedNotebookId || undefined);
-      const sourceId = sourceData.id;
-
-      if (!isMountedRef.current) return;
-
-      // b. Tạo một Context Pack mới
       setRunProgress(40);
-      const contextPackTitle = `Studio Context Pack - ${selectedRecipe.name} (${new Date().toLocaleTimeString()})`;
-      const contextPackData = await createContextPack(contextPackTitle, [sourceId], []);
+      const contextPackTitle = `Studio Context Pack - ${selectedRecipe.name} (${new Date().toLocaleTimeString("vi-VN")})`;
+      const contextPackData = await createContextPack(contextPackTitle, [targetSourceId], []);
       const contextPackId = contextPackData.id;
 
       if (!isMountedRef.current) return;
 
-      // c. Gọi API triggerRecipeRun backend thật
       setRunProgress(60);
       const recipeRun = await triggerRecipeRun(
         selectedRecipe.id,
@@ -134,11 +214,24 @@ export function StudioWorkspace() {
         setActiveRun(recipeRun);
       }
 
-      // d. Polling trạng thái cho đến khi hoàn thành
+      const initialNoteId = recipeRun.result;
+      if (initialNoteId || recipeRun.status === "completed") {
+        if (initialNoteId) {
+          const noteData = await getNote(initialNoteId);
+          if (isMountedRef.current) {
+            setDraftContent(noteData.content || "");
+            setActiveRun({ ...recipeRun, status: "completed", result: initialNoteId });
+            setRunProgress(100);
+            showNotification("success", "Thực thi Recipe AI thành công!", `Đã tổng hợp nội dung kết quả mới cho bản thảo.`);
+            return;
+          }
+        }
+      }
+
       const runId = recipeRun.id;
       let isDone = false;
       let attempts = 0;
-      const maxAttempts = 60; // 60s timeout
+      const maxAttempts = 60;
 
       while (!isDone && attempts < maxAttempts && isMountedRef.current) {
         attempts++;
@@ -150,18 +243,18 @@ export function StudioWorkspace() {
           const runStatus = await getRecipeRun(runId);
           if (!isMountedRef.current) break;
           
-          if (runStatus.status === "completed") {
+          if (runStatus.status === "completed" || !!runStatus.result) {
             isDone = true;
             if (isMountedRef.current) setRunProgress(90);
             
-            // Lấy nội dung Note kết quả từ backend
             const noteId = runStatus.result;
             if (noteId) {
               const noteData = await getNote(noteId);
               if (isMountedRef.current) {
                 setDraftContent(noteData.content || "");
-                setActiveRun(prev => prev ? { ...prev, status: "completed", result: noteId } : null);
+                setActiveRun({ ...runStatus, status: "completed", result: noteId });
                 setRunProgress(100);
+                showNotification("success", "Thực thi Recipe AI thành công!", `Đã tổng hợp nội dung kết quả mới cho bản thảo.`);
               }
             } else {
               throw new Error("Không tìm thấy output_note_id từ recipe run");
@@ -172,7 +265,7 @@ export function StudioWorkspace() {
           }
         } catch (pollErr) {
           console.error("Lỗi khi polling trạng thái recipe run:", pollErr);
-          if (attempts >= maxAttempts) {
+          if (pollErr instanceof RecipeApiError || attempts >= maxAttempts) {
             throw pollErr;
           }
         }
@@ -187,7 +280,7 @@ export function StudioWorkspace() {
     } catch (err) {
       console.error("Lỗi khi thực hiện chạy Recipe AI:", err);
       if (isMountedRef.current) {
-        alert(`Chạy Recipe AI thất bại: ${err instanceof Error ? err.message : String(err)}`);
+        showNotification("error", "Chạy Recipe AI thất bại", err instanceof Error ? err.message : String(err));
         setActiveRun(null);
         setRunProgress(0);
       }
@@ -206,10 +299,10 @@ export function StudioWorkspace() {
         : `Draft Note (${new Date().toLocaleDateString()})`;
       
       await createNote(
+        selectedNotebookId || undefined,
         noteTitle,
         draftContent,
-        selectedNotebookId || undefined,
-        "human"
+        "human",
       );
 
       if (isMountedRef.current) {
@@ -277,22 +370,19 @@ export function StudioWorkspace() {
             <div className="flex border border-line rounded-md overflow-hidden text-xs">
               <button
                 type="button"
+                aria-pressed={inputMode === "notebook-source"}
+                onClick={() => setInputMode("notebook-source")}
+                className={`px-3 py-1 font-semibold ${inputMode === "notebook-source" ? "bg-accent text-white" : "bg-white text-muted hover:bg-gray-50"}`}
+              >
+                Chọn Nguồn Sổ tay
+              </button>
+              <button
+                type="button"
                 aria-pressed={inputMode === "text"}
                 onClick={() => setInputMode("text")}
                 className={`px-3 py-1 font-semibold ${inputMode === "text" ? "bg-accent text-white" : "bg-white text-muted hover:bg-gray-50"}`}
               >
                 Nhập Text
-              </button>
-              <button
-                type="button"
-                aria-pressed={inputMode === "mock-file"}
-                onClick={() => {
-                  setInputMode("mock-file");
-                  if (mockFiles.length > 0 && !selectedFileId) setSelectedFileId(mockFiles[0].id);
-                }}
-                className={`px-3 py-1 font-semibold ${inputMode === "mock-file" ? "bg-accent text-white" : "bg-white text-muted hover:bg-gray-50"}`}
-              >
-                Chọn File
               </button>
             </div>
           </div>
@@ -307,17 +397,32 @@ export function StudioWorkspace() {
           ) : (
             <div className="flex-1 flex flex-col gap-3">
               <select
-                value={selectedFileId}
-                onChange={(e) => setSelectedFileId(e.target.value)}
-                className="w-full px-3 py-2 border border-line rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-accent bg-white"
+                value={selectedSourceId}
+                onChange={(e) => handleSelectSourceId(e.target.value)}
+                disabled={isLoadingSources || notebookSources.length === 0}
+                className="w-full px-3 py-2 border border-line rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-accent bg-white font-semibold text-ink"
               >
-                <option value="" disabled>-- Chọn file nguồn --</option>
-                {mockFiles.map(file => (
-                  <option key={file.id} value={file.id}>{file.name}</option>
-                ))}
+                {notebookSources.length === 0 ? (
+                  <option value="" disabled>-- Sổ tay chưa có tài liệu nguồn --</option>
+                ) : (
+                  notebookSources.map((src) => (
+                    <option key={src.id} value={src.id}>
+                      📄 {src.title}
+                    </option>
+                  ))
+                )}
               </select>
-              <div className="flex-1 bg-gray-50 border border-line border-dashed rounded-md p-3 text-[11px] text-muted overflow-y-auto whitespace-pre-wrap max-h-[250px]">
-                {mockFiles.find(f => f.id === selectedFileId)?.content || "Nội dung file hiển thị tại đây..."}
+
+              <div className="flex-1 bg-gray-50/80 border border-line border-dashed rounded-md p-3 text-[11px] text-muted overflow-y-auto whitespace-pre-wrap max-h-[250px] font-mono leading-relaxed">
+                {isLoadingSources ? (
+                  <div className="flex items-center gap-1.5 text-accent font-semibold">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Đang nạp danh sách tài liệu từ Sổ tay...
+                  </div>
+                ) : selectedSourceDetail ? (
+                  selectedSourceDetail.content || `[Tài liệu: ${selectedSourceDetail.title} - Nội dung sẵn sàng cho AI Recipe]`
+                ) : (
+                  "Chưa chọn tài liệu nguồn nào."
+                )}
               </div>
             </div>
           )}
@@ -354,6 +459,17 @@ export function StudioWorkspace() {
           </div>
 
           <div className="flex items-center gap-3">
+            {draftContent && (
+              <button
+                type="button"
+                onClick={() => setIsEditingDraft(!isEditingDraft)}
+                className="px-2.5 py-1 text-xs font-semibold border border-line rounded bg-white hover:bg-gray-100 transition-colors flex items-center gap-1 text-ink shadow-2xs"
+              >
+                {isEditingDraft ? <Eye className="w-3.5 h-3.5 text-accent" /> : <Edit3 className="w-3.5 h-3.5 text-accent" />}
+                <span>{isEditingDraft ? "Xem bản đẹp" : "Soạn thảo"}</span>
+              </button>
+            )}
+
             {/* Target Notebook Selector */}
             <div className="flex items-center gap-1.5 text-xs">
               <label htmlFor="notebook-select" className="text-muted">Notebook lưu:</label>
@@ -387,28 +503,34 @@ export function StudioWorkspace() {
         </div>
 
         {/* Editor Textarea */}
-        <div className="flex-1 p-5 relative">
+        <div className="flex-1 p-5 relative overflow-y-auto">
           {activeRun?.status === "running" && (
-            <div className="absolute inset-0 bg-white/70 flex flex-col items-center justify-center gap-3 z-10">
-              <Loader2 className="h-8 w-8 animate-spin text-accent" />
-              <div className="text-sm font-semibold text-accent">AI đang phân tích và soạn thảo...</div>
-              <div className="text-xs text-muted">Chạy hoàn toàn cục bộ trên CPU/GPU của bạn</div>
+            <div className="absolute inset-0 bg-white flex flex-col items-center justify-center gap-3 z-20 p-6 text-center">
+              <Loader2 className="h-9 w-9 animate-spin text-accent" />
+              <div className="text-sm font-bold text-accent">AI đang phân tích và soạn thảo...</div>
+              <div className="text-xs text-muted">Chạy hoàn toàn cục bộ trên CPU/GPU của bạn ({runProgress}%)</div>
             </div>
           )}
 
           {draftContent ? (
-            <textarea
-              value={draftContent}
-              onChange={(e) => setDraftContent(e.target.value)}
-              className="w-full h-full text-xs font-mono border-none outline-none resize-none focus:ring-0 leading-relaxed"
-            />
-          ) : (
+            isEditingDraft ? (
+              <textarea
+                value={draftContent}
+                onChange={(e) => setDraftContent(e.target.value)}
+                className="w-full h-full font-serif text-[14.5px] leading-relaxed text-ink/95 border-none outline-none resize-none focus:ring-0 bg-transparent min-h-[300px]"
+              />
+            ) : (
+              <div className="h-full">
+                <AssistantAnswer text={draftContent} />
+              </div>
+            )
+          ) : activeRun?.status !== "running" ? (
             <div className="w-full h-full flex flex-col items-center justify-center text-muted text-xs border border-dashed border-line rounded-lg bg-gray-50/50 p-6 text-center">
               <ArrowRight className="h-8 w-8 text-muted/40 mb-2" />
               <span>Chưa có nội dung chạy Recipe.</span>
               <span className="mt-1">Chọn một Recipe và nhấn &quot;Chạy Recipe AI&quot; ở cột bên trái.</span>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Editor Footer / Info */}
@@ -423,6 +545,11 @@ export function StudioWorkspace() {
 
       </div>
 
+      {/* Notification Modal */}
+      <NotificationModal
+        notification={notification}
+        onClose={() => setNotification((prev) => ({ ...prev, isOpen: false }))}
+      />
     </div>
   );
 }

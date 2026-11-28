@@ -47,6 +47,8 @@ def test_public_config_never_exposes_secrets() -> None:
             "MY_NOTEBOOK_ENCRYPTION_KEY": "local-dev-secret-with-enough-entropy",
             "MY_NOTEBOOK_PASSWORD": "do-not-leak",
             "SURREAL_PASSWORD": "root-secret",
+            "ALLOW_EXTERNAL_PROVIDERS": "true",
+            "OLLAMA_BASE_URL": "http://127.0.0.1:11435",
         }
     )
 
@@ -55,6 +57,8 @@ def test_public_config_never_exposes_secrets() -> None:
     assert "do-not-leak" not in str(public_config)
     assert "root-secret" not in str(public_config)
     assert public_config["provider_mode"] == "local"
+    assert public_config["allow_external_providers"] is True
+    assert public_config["ollama_base_url"] == "http://127.0.0.1:11435"
 
 
 def test_exposed_host_requires_password() -> None:
