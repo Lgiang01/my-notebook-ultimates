@@ -10,7 +10,7 @@ from loguru import logger
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.auth import PasswordAuthMiddleware
-from api.routers import context_packs, exports, inbox, privacy, recipes, clipper, digest, podcast, notebooks
+from api.routers import context_packs, exports, inbox, privacy, recipes, clipper, digest, podcast, notebooks,ocr
 from my_notebook.config import Settings, get_settings
 from my_notebook.database.repository import check_database_connection
 from my_notebook.exceptions import ConfigurationError
@@ -99,6 +99,7 @@ def create_app(
     app.include_router(digest.router, prefix="/api/digest", tags=["digest"])
     app.include_router(podcast.router, prefix="/api/podcast", tags=["podcast"])
     app.include_router(notebooks.router, prefix="/api/notebooks", tags=["notebooks"])
+    app.include_router(ocr.router, prefix="/api")
 
     @app.get("/")
     async def root() -> dict[str, str]:

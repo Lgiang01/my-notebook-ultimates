@@ -59,6 +59,7 @@ class Settings:
     surreal_namespace: str
     surreal_database: str
     ollama_base_url: str
+    colab_ngrok_url: str
     clipper_token: str = ""
 
     @classmethod
@@ -94,6 +95,7 @@ class Settings:
             surreal_namespace=env.get("SURREAL_NAMESPACE", "my_notebook"),
             surreal_database=env.get("SURREAL_DATABASE", "my_notebook"),
             ollama_base_url=env.get("OLLAMA_BASE_URL", "http://localhost:11434"),
+            colab_ngrok_url=env.get("COLAB_NGROK_URL", "").strip(),
             clipper_token=clipper_token,
         )
 
