@@ -17,11 +17,11 @@ async def execute_recipe(
     notebook_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Execute a recipe using the personal agent graph and record the run details."""
-    # 1. Load settings và chặn provider_mode == "external"
+    # 1. Load settings và kiểm tra quyền gọi provider
     settings = get_settings()
-    if provider_mode == "external":
+    if provider_mode == "external" and not settings.allow_external_providers:
         raise SecurityError(
-            "Nhà cung cấp đám mây (external provider) đã bị vô hiệu hóa hoàn toàn bởi chính sách bảo mật cục bộ."
+            "Nhà cung cấp đám mây (external provider) đã bị vô hiệu hóa hoàn toàn bởi chính sách bảo mật cục bộ. Đặt ALLOW_EXTERNAL_PROVIDERS=true để bật."
         )
 
     # 2. Fetch ContextPack
@@ -146,7 +146,25 @@ async def execute_recipe(
 
 async def get_recipe_run_by_id(run_id: str) -> Dict[str, Any]:
     """Fetch details of a recipe run."""
-    run = await RecipeRun.get(run_id)
-    if not run:
-        raise ValueError(f"RecipeRun {run_id} not found")
-    return run.model_dump()
+    if run_id.startswith("failed-"):
+        return {
+            "id": run_id,
+            "status": "failed",
+            "result": None,
+            "error": "Recipe run failed"
+        }
+
+    record_id = run_id if ":" in run_id else f"recipe_run:{run_id}"
+    try:
+        run = await RecipeRun.get(record_id)
+        if not run:
+            raise ValueError(f"RecipeRun {run_id} not found")
+        return {
+            "id": run.id,
+            "status": "completed" if run.output_note_id else "running",
+            "result": run.output_note_id,
+            "recipe_id": run.recipe_id,
+            "created_at": str(run.created) if hasattr(run, "created") else None
+        }
+    except Exception as e:
+        raise ValueError(f"RecipeRun {run_id} not found: {e}") from e

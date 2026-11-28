@@ -49,6 +49,96 @@ export async function listNotebooks(): Promise<Notebook[]> {
   }));
 }
 
+export async function createNotebook(
+  name: string,
+  description?: string
+): Promise<Notebook> {
+  const baseUrl = getApiBaseUrl();
+  const response = await fetch(`${baseUrl}/api/notebooks`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name, description: description || "" }),
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to create notebook: ${response.statusText}`);
+  }
+  const nb = await response.json();
+  return {
+    id: nb.id,
+    name: nb.name,
+    description: nb.description,
+    createdAt: nb.created,
+    sourcesCount: nb.source_count || 0,
+    notesCount: nb.note_count || 0,
+  };
+}
+
+export async function uploadSourceFile(
+  notebookId: string,
+  file: File,
+  title?: string
+): Promise<Source> {
+  const baseUrl = getApiBaseUrl();
+  const formData = new FormData();
+  formData.append("type", "upload");
+  formData.append("notebook_id", notebookId);
+  formData.append("async_processing", "true");
+  formData.append("file", file);
+  if (title) {
+    formData.append("title", title);
+  }
+
+  const response = await fetch(`${baseUrl}/api/sources`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Upload source file failed: ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  return {
+    id: data.id,
+    title: data.title || file.name,
+    content: "",
+    createdAt: data.created || new Date().toISOString(),
+  };
+}
+
+export async function createSourceText(
+  notebookId: string,
+  title: string,
+  content: string,
+  url?: string
+): Promise<Source> {
+  const baseUrl = getApiBaseUrl();
+  const formData = new FormData();
+  formData.append("type", url ? "link" : "text");
+  formData.append("notebook_id", notebookId);
+  formData.append("async_processing", "true");
+  formData.append("title", title);
+  if (content) formData.append("content", content);
+  if (url) formData.append("url", url);
+
+  const response = await fetch(`${baseUrl}/api/sources`, {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!response.ok) {
+    throw new Error(`Create source failed: ${response.statusText}`);
+  }
+
+  const data = await response.json();
+  return {
+    id: data.id,
+    title: data.title || title,
+    content: content || "",
+    createdAt: data.created || new Date().toISOString(),
+  };
+}
+
 export async function getNotebookData(id: string): Promise<{
   notebook: Notebook;
   sources: Source[];
@@ -95,7 +185,7 @@ export async function getNotebookData(id: string): Promise<{
   const notes: Note[] = notesData.map((note: any) => ({
     id: note.id,
     title: note.title || "Ghi chú không tên",
-    content: "", // Will be lazy-loaded
+    content: note.content || "",
     createdAt: note.created
   }));
 

@@ -1,17 +1,16 @@
 import asyncio
-import sqlite3
 from typing import Annotated, Dict, List, Optional
 
 from ai_prompter import Prompter
 from langchain_core.messages import AIMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from typing_extensions import TypedDict
 
 from my_notebook.ai.provision import provision_langchain_model
-from my_notebook.config import LANGGRAPH_CHECKPOINT_FILE
+from my_notebook.ai.safety import enforce_model_call_policy
+from my_notebook.database.checkpoint import SurrealDBSaver
 from my_notebook.domain.notebook import Source, SourceInsight
 from my_notebook.exceptions import OpenNotebookError
 from my_notebook.utils.context_builder import ContextBuilder
@@ -36,140 +35,99 @@ async def call_model_with_source_context(
     Main function that builds source context and calls the model.
     """
     try:
-        return await _call_model_with_source_context_inner(state, config)
+        source_id = state.get("source_id")
+        if not source_id:
+            raise ValueError("source_id is required in state")
+
+        # Build source context using ContextBuilder
+        context_builder = ContextBuilder(
+            source_id=source_id,
+            include_insights=True,
+            include_notes=False,  # Focus on source-specific content
+            max_tokens=50000,  # Reasonable limit for source context
+        )
+        context_data = await context_builder.build()
+
+        # Extract source and insights from context
+        source = None
+        insights = []
+        context_indicators: dict[str, list[str | None]] = {
+            "sources": [],
+            "insights": [],
+            "notes": [],
+        }
+
+        if context_data.get("sources"):
+            source_info = context_data["sources"][0]  # First source
+            source = Source(**source_info) if isinstance(source_info, dict) else source_info
+            context_indicators["sources"].append(source.id)
+
+        if context_data.get("insights"):
+            for insight_data in context_data["insights"]:
+                insight = (
+                    SourceInsight(**insight_data)
+                    if isinstance(insight_data, dict)
+                    else insight_data
+                )
+                insights.append(insight)
+                context_indicators["insights"].append(insight.id)
+
+        # Format context for the prompt
+        formatted_context = _format_source_context(context_data)
+
+        # Build prompt data for the template
+        prompt_data = {
+            "source": source.model_dump() if source else None,
+            "insights": [insight.model_dump() for insight in insights] if insights else [],
+            "context": formatted_context,
+            "context_indicators": context_indicators,
+        }
+
+        # Apply the source_chat prompt template
+        system_prompt = Prompter(prompt_template="source_chat/system").render(
+            data=prompt_data
+        )
+        payload = [SystemMessage(content=system_prompt)] + state.get("messages", [])
+
+        model_id = config.get("configurable", {}).get("model_id") or state.get("model_override")
+
+        await enforce_model_call_policy(
+            text="\n".join(str(message.content) for message in payload),
+            model_id=model_id,
+            destination="graph:source-chat",
+            context_items=[source_id],
+            default_type="chat",
+            persist_report=False,
+        )
+
+        model = await provision_langchain_model(
+            str(payload),
+            model_id,
+            "chat",
+            max_tokens=8192,
+        )
+
+        ai_message = await model.ainvoke(payload)
+
+        # Clean thinking content from AI response (e.g., <think>...</think> tags)
+        content = extract_text_content(ai_message.content)
+        cleaned_content = clean_thinking_content(content)
+        cleaned_message = ai_message.model_copy(update={"content": cleaned_content})
+
+        # Update state with context information
+        return {
+            "messages": cleaned_message,
+            "source": source,
+            "insights": insights,
+            "context": formatted_context,
+            "context_indicators": context_indicators,
+        }
+
     except OpenNotebookError:
         raise
     except Exception as e:
         error_class, user_message = classify_error(e)
         raise error_class(user_message) from e
-
-
-async def _call_model_with_source_context_inner(
-    state: SourceChatState, config: RunnableConfig
-) -> dict:
-    source_id = state.get("source_id")
-    if not source_id:
-        raise ValueError("source_id is required in state")
-
-    # Build source context using ContextBuilder asynchronously
-    context_builder = ContextBuilder(
-        source_id=source_id,
-        include_insights=True,
-        include_notes=False,  # Focus on source-specific content
-        max_tokens=50000,  # Reasonable limit for source context
-    )
-    context_data = await context_builder.build()
-
-    # Extract source and insights from context
-    source = None
-    insights = []
-    context_indicators: dict[str, list[str | None]] = {
-        "sources": [],
-        "insights": [],
-        "notes": [],
-    }
-
-    if context_data.get("sources"):
-        source_info = context_data["sources"][0]  # First source
-        source = Source(**source_info) if isinstance(source_info, dict) else source_info
-        context_indicators["sources"].append(source.id)
-
-    if context_data.get("insights"):
-        for insight_data in context_data["insights"]:
-            insight = (
-                SourceInsight(**insight_data)
-                if isinstance(insight_data, dict)
-                else insight_data
-            )
-            insights.append(insight)
-            context_indicators["insights"].append(insight.id)
-
-    # Format context for the prompt
-    formatted_context = _format_source_context(context_data)
-
-    # Build prompt data for the template
-    prompt_data = {
-        "source": source.model_dump() if source else None,
-        "insights": [insight.model_dump() for insight in insights] if insights else [],
-        "context": formatted_context,
-        "context_indicators": context_indicators,
-    }
-
-    # Apply the source_chat prompt template
-    system_prompt = Prompter(prompt_template="source_chat/system").render(
-        data=prompt_data
-    )
-    payload = [SystemMessage(content=system_prompt)] + state.get("messages", [])
-
-    model_id = config.get("configurable", {}).get("model_id") or state.get("model_override")
-
-    # Determine model provider mode
-    provider_mode = "local"
-    actual_model_id = model_id
-    if not actual_model_id:
-        try:
-            from my_notebook.ai.models import model_manager
-            defaults = await model_manager.get_defaults()
-            actual_model_id = defaults.default_chat_model
-        except Exception:
-            pass
-
-    if actual_model_id:
-        try:
-            from my_notebook.ai.models import Model
-            model_obj = await Model.get(actual_model_id)
-            if model_obj:
-                prov = model_obj.provider.lower()
-                if prov in ("openai", "anthropic", "google", "groq", "mistral", "deepseek", "xai", "openrouter"):
-                    provider_mode = "external"
-                elif prov in ("ollama", "lm_studio", "local"):
-                    provider_mode = "local"
-                else:
-                    provider_mode = "private-lan"
-        except Exception:
-            pass
-
-    # Privacy Gate & Redaction
-    if provider_mode == "external":
-        from loguru import logger
-        from my_notebook.utils.privacy_scan import scan_text_for_privacy, redact_text_for_privacy
-        full_payload_text = "\n".join([str(msg.content) for msg in payload])
-        scan_report = scan_text_for_privacy(full_payload_text)
-        if not scan_report["safe"]:
-            logger.warning("Phát hiện thông tin nhạy cảm chuẩn bị gửi lên Cloud AI trong source chat graph. Tiến hành che mờ (Redaction).")
-            redacted_payload = []
-            for msg in payload:
-                if hasattr(msg, "content") and isinstance(msg.content, str):
-                    redacted_content = redact_text_for_privacy(msg.content)
-                    redacted_payload.append(msg.model_copy(update={"content": redacted_content}))
-                else:
-                    redacted_payload.append(msg)
-            payload = redacted_payload
-
-    # Provision model asynchronously
-    model = await provision_langchain_model(
-        str(payload),
-        model_id,
-        "chat",
-        max_tokens=8192,
-    )
-
-    ai_message = await model.ainvoke(payload)
-
-    # Clean thinking content from AI response (e.g., <think>...</think> tags)
-    content = extract_text_content(ai_message.content)
-    cleaned_content = clean_thinking_content(content)
-    cleaned_message = ai_message.model_copy(update={"content": cleaned_content})
-
-    # Update state with context information
-    return {
-        "messages": cleaned_message,
-        "source": source,
-        "insights": insights,
-        "context": formatted_context,
-        "context_indicators": context_indicators,
-    }
-
 
 
 def _format_source_context(context_data: Dict) -> str:
@@ -216,12 +174,7 @@ def _format_source_context(context_data: Dict) -> str:
     return "\n".join(context_parts)
 
 
-# Create SQLite checkpointer
-conn = sqlite3.connect(
-    LANGGRAPH_CHECKPOINT_FILE,
-    check_same_thread=False,
-)
-memory = SqliteSaver(conn)
+memory = SurrealDBSaver()
 
 # Create the StateGraph
 source_chat_state = StateGraph(SourceChatState)

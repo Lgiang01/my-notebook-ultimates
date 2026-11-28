@@ -11,6 +11,7 @@ from loguru import logger
 
 from my_notebook.database.repository import ensure_record_id, repo_query
 from my_notebook.domain.base import ObjectModel, RecordModel
+from my_notebook.config import get_settings
 from my_notebook.exceptions import ConfigurationError
 
 ModelType = Union[LanguageModel, EmbeddingModel, SpeechToTextModel, TextToSpeechModel]
@@ -110,8 +111,19 @@ class ModelManager:
 
         # Check if cloud provider (anything other than ollama/openai_compatible)
         provider_lower = model.provider.lower().replace("-", "_")
-        if provider_lower not in ("ollama", "openai_compatible"):
-            raise ConfigurationError("Cloud AI providers are disabled by local privacy policy.")
+        if (
+            provider_lower not in ("ollama", "openai_compatible")
+            and not get_settings().allow_external_providers
+        ):
+            provider_label = {
+                "google": "Google Gemini",
+                "openai": "OpenAI",
+                "anthropic": "Anthropic",
+            }.get(provider_lower, provider_lower)
+            raise ConfigurationError(
+                f"Cloud AI provider '{provider_label}' is disabled by local privacy policy. "
+                f"Set ALLOW_EXTERNAL_PROVIDERS=true in .env to enable."
+            )
 
         if not model.type or model.type not in [
             "language",
@@ -250,6 +262,36 @@ class ModelManager:
             model_id = defaults.default_speech_to_text_model
         elif model_type == "large_context":
             model_id = defaults.large_context_model
+
+        if not model_id:
+            logger.info(
+                f"No default model configured for type '{model_type}'. Attempting auto-discovery and assignment..."
+            )
+            try:
+                from my_notebook.ai.model_discovery import sync_all_providers
+                from api.routers.models import auto_assign_defaults
+
+                await sync_all_providers()
+                await auto_assign_defaults()
+                defaults = await self.get_defaults()
+                if model_type == "chat":
+                    model_id = defaults.default_chat_model
+                elif model_type == "transformation":
+                    model_id = (
+                        defaults.default_transformation_model or defaults.default_chat_model
+                    )
+                elif model_type == "tools":
+                    model_id = defaults.default_tools_model or defaults.default_chat_model
+                elif model_type == "embedding":
+                    model_id = defaults.default_embedding_model
+                elif model_type == "text_to_speech":
+                    model_id = defaults.default_text_to_speech_model
+                elif model_type == "speech_to_text":
+                    model_id = defaults.default_speech_to_text_model
+                elif model_type == "large_context":
+                    model_id = defaults.large_context_model or defaults.default_chat_model
+            except Exception as auto_err:
+                logger.warning(f"Auto-assign fallback failed: {auto_err}")
 
         if not model_id:
             logger.warning(

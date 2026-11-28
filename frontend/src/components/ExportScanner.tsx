@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { triggerExport, ExportFormat, ExportResponse } from "@/lib/api/exports";
+import { downloadExportFile, triggerExport, ExportFormat, ExportResponse } from "@/lib/api/exports";
 import { listNotebooks, Notebook } from "@/lib/api/context-packs";
 import { 
   Download, 
@@ -12,8 +12,10 @@ import {
   CheckCircle,
   Loader2,
   Trash2,
-  AlertCircle
+  AlertCircle,
+  Eye
 } from "lucide-react";
+import { ExportViewerModal } from "@/components/ExportViewerModal";
 
 type ExportJob = {
   id: string;
@@ -32,9 +34,24 @@ export function ExportScanner() {
   const [cleanMetadata, setCleanMetadata] = useState(true);
   const [targetPath, setTargetPath] = useState("");
   
-  // Status states
+  // Status & Modal states
   const [exporting, setExporting] = useState(false);
   const [history, setHistory] = useState<ExportJob[]>([]);
+  const [viewingExportPath, setViewingExportPath] = useState<string | null>(null);
+
+  const handleDownloadLocal = async (exportPath: string) => {
+    try {
+      const { blob, filename } = await downloadExportFile(exportPath);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error("Lỗi khi tải file xuống local máy:", err);
+    }
+  };
 
   useEffect(() => {
     async function loadNotebooks() {
@@ -101,6 +118,8 @@ export function ExportScanner() {
     switch (fmt) {
       case "json":
         return <FileJson className="h-5 w-5 text-warn" />;
+      case "docx":
+        return <FileText className="h-5 w-5 text-blue-600" />;
       case "obsidian":
         return <FolderIcon className="h-5 w-5 text-indigo-500" />;
       default:
@@ -136,21 +155,21 @@ export function ExportScanner() {
         {/* Export Format Selector */}
         <div className="space-y-2">
           <span className="text-xs font-semibold text-ink block">2. Định dạng xuất bản</span>
-          <div className="grid grid-cols-3 gap-2">
-            {(["markdown", "json", "obsidian"] as ExportFormat[]).map(fmt => (
+          <div className="grid grid-cols-4 gap-2">
+            {(["markdown", "docx", "json", "obsidian"] as ExportFormat[]).map(fmt => (
               <button
                 key={fmt}
                 type="button"
                 aria-pressed={format === fmt}
                 onClick={() => setFormat(fmt)}
-                className={`py-2 px-3 border rounded-md text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
+                className={`py-2 px-2 border rounded-md text-xs font-semibold flex flex-col items-center gap-1.5 transition-all ${
                   format === fmt 
                     ? "border-accent bg-accent-soft/20 text-accent ring-1 ring-accent" 
                     : "border-line bg-white hover:bg-gray-50 text-muted"
                 }`}
               >
                 {getFormatIcon(fmt)}
-                <span className="capitalize">{fmt}</span>
+                <span className="uppercase text-[10px]">{fmt}</span>
               </button>
             ))}
           </div>
@@ -249,8 +268,30 @@ export function ExportScanner() {
                     </div>
 
                     {job.exportPath && (
-                      <div className="mt-2 bg-white px-2 py-1 rounded border border-line font-mono text-[9px] text-ink break-all select-all">
-                        Path: {job.exportPath}
+                      <div className="mt-2 flex flex-col gap-1.5">
+                        <div className="bg-white px-2 py-1 rounded border border-line font-mono text-[9px] text-ink break-all select-all">
+                          Path: {job.exportPath}
+                        </div>
+                        {job.status === "completed" && (
+                          <div className="flex items-center gap-2 mt-1">
+                            <button
+                              type="button"
+                              onClick={() => setViewingExportPath(job.exportPath!)}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-accent bg-accent-soft/40 hover:bg-accent-soft border border-accent/30 rounded flex items-center gap-1 transition-colors"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Xem nội dung</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadLocal(job.exportPath!)}
+                              className="px-2.5 py-1 text-[11px] font-semibold text-white bg-accent hover:bg-accent/90 border border-accent rounded flex items-center gap-1 transition-colors shadow-xs"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>Tải về máy (Local)</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -283,6 +324,11 @@ export function ExportScanner() {
         </div>
       </div>
 
+      {/* Export Content Preview Modal */}
+      <ExportViewerModal
+        exportPath={viewingExportPath}
+        onClose={() => setViewingExportPath(null)}
+      />
     </div>
   );
 }

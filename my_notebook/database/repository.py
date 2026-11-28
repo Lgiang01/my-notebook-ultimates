@@ -29,12 +29,16 @@ def ensure_record_id(value: Union[str, RecordID]) -> RecordID:
     """Ensure a value is a RecordID."""
     if isinstance(value, RecordID):
         return value
+    if isinstance(value, str):
+        import urllib.parse
+        value = urllib.parse.unquote(value)
     return RecordID.parse(value)
 
 
 _db_client: Any = None
 _db_settings_hash: Optional[tuple] = None
 _db_lock = asyncio.Lock()
+_db_operation_lock = asyncio.Lock()
 
 
 @asynccontextmanager
@@ -54,6 +58,7 @@ async def db_connection(settings: Settings | None = None):
     except ImportError as exc:
         raise DatabaseUnavailableError("SurrealDB client is not installed.") from exc
 
+    await _db_operation_lock.acquire()
     async with _db_lock:
         need_connect = False
         if _db_client is None or _db_settings_hash != current_hash:
@@ -93,6 +98,7 @@ async def db_connection(settings: Settings | None = None):
                 _db_client = None
                 _db_settings_hash = None
                 logger.debug("SurrealDB connection failed: {}", exc.__class__.__name__)
+                _db_operation_lock.release()
                 raise DatabaseUnavailableError("SurrealDB is unavailable.") from exc
 
     try:
@@ -106,6 +112,8 @@ async def db_connection(settings: Settings | None = None):
                     _db_client = None
                     _db_settings_hash = None
         raise
+    finally:
+        _db_operation_lock.release()
 
 
 async def repo_query(
@@ -165,11 +173,10 @@ async def repo_relate(
     """Create a relationship between two records with optional data"""
     if data is None:
         data = {}
-    query = "RELATE $source->$relationship->$target CONTENT $data;"
+    source_id = str(ensure_record_id(source))
+    target_id = str(ensure_record_id(target))
+    query = f"RELATE {source_id}->{relationship}->{target_id} CONTENT $data;"
     variables = {
-        "source": ensure_record_id(source),
-        "relationship": relationship,
-        "target": ensure_record_id(target),
         "data": data,
     }
     return await repo_query(query, variables, settings=settings)
@@ -188,7 +195,7 @@ async def repo_upsert(
         data["updated"] = datetime.now(timezone.utc)
     
     if id:
-        if isinstance(id, RecordID) or (":" in id and id.startswith(f"{table}:")):
+        if isinstance(id, RecordID) or ":" in str(id):
             target = ensure_record_id(id)
         else:
             target = ensure_record_id(f"{table}:{id}")
@@ -211,7 +218,7 @@ async def repo_update(
 ) -> List[Dict[str, Any]]:
     """Update an existing record by table and id"""
     try:
-        if isinstance(id, RecordID) or (":" in id and id.startswith(f"{table}:")):
+        if isinstance(id, RecordID) or ":" in str(id):
             record_id = id
         else:
             record_id = f"{table}:{id}"

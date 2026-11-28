@@ -63,14 +63,12 @@ def contains_secret_marker(value: str) -> bool:
 
 
 def scan_text_for_privacy(text: str) -> Dict[str, Any]:
-    """
-    Perform a deep scan of text for sensitive patterns, local paths, and API keys.
-
-    Returns:
-        Dict containing:
-            - safe: bool (True if no severe issues found)
-            - matches: List[Dict[str, Any]] (list of matched items with type, value, span)
-            - warnings: List[str] (friendly warnings)
+    """Quét chuyên sâu phát hiện secret, API keys, private credentials và đường dẫn hệ thống cá nhân trong văn bản.
+    
+    Cơ chế thực thi (Mechanisms):
+    - [L21-L38]: Định nghĩa danh sách các mẫu Regex quét API key (OpenAI, Gemini, Anthropic, AWS, PAT, JWT, PEM key) và đường dẫn đĩa (Unix/Windows path).
+    - [L83-L103]: Duyệt danh sách Regex phát hiện khớp từ; mặt nạ hóa ký tự (masking `sk-12...34`) để bảo vệ nhật ký và đánh dấu safe=False.
+    - [L107-L120]: Quét gán biến credential dạng `api_key = "..."` để chủ động ngăn chặn rò rỉ dữ liệu khi gửi qua Cloud AI.
     """
     matches = []
     warnings = []

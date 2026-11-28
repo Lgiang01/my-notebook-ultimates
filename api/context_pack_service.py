@@ -16,7 +16,7 @@ async def create_context_pack(
         name=name,
         selected_sources=source_ids,
         selected_notes=note_ids,
-        max_tokens=max_tokens if max_tokens is not None else 12000,
+        max_tokens=max_tokens if max_tokens is not None else 64000,
         provider_allowed_modes=allowed_provider_modes if allowed_provider_modes is not None else ["local", "private-lan"]
     )
     await context_pack.save()

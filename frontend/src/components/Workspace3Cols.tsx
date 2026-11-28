@@ -8,7 +8,9 @@ import {
   Note,
   createContextPack,
   getSourceDetail,
-  getNoteDetail
+  getNoteDetail,
+  uploadSourceFile,
+  createSourceText
 } from "@/lib/api/context-packs";
 import {
   listRecipes,
@@ -16,10 +18,15 @@ import {
   getRecipeRun,
   getNote,
   Recipe,
-  RecipeRun
+  RecipeRun,
+  RecipeApiError
 } from "@/lib/api/recipes";
 import { triggerExport } from "@/lib/api/exports";
 import { createNote, updateNote, deleteNote, askNotebook } from "@/lib/api/notes";
+import { formatAssistantAnswer } from "@/lib/assistant-answer";
+import { AssistantAnswer } from "@/components/AssistantAnswer";
+import { NotificationModal, NotificationState, NotificationType } from "@/components/NotificationModal";
+import { ExportViewerModal } from "@/components/ExportViewerModal";
 import { 
   FileText, 
   Edit3, 
@@ -32,7 +39,15 @@ import {
   ExternalLink,
   ShieldCheck,
   Sparkles,
-  Loader2
+  Loader2,
+  Upload,
+  Link as LinkIcon,
+  FileUp,
+  X,
+  Globe,
+  Eye,
+  CheckCircle2,
+  Download
 } from "lucide-react";
 
 type Workspace3ColsProps = {
@@ -86,11 +101,39 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
   const [runProgress, setRunProgress] = useState(0);
   const [recipeResultNote, setRecipeResultNote] = useState<Note | null>(null);
 
-  // Export states
+  // Export & Notification Modal states
   const [exportFormat, setExportFormat] = useState<"markdown" | "json" | "obsidian">("markdown");
   const [isExporting, setIsExporting] = useState(false);
   const [exportResult, setExportResult] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [exportViewerPath, setExportViewerPath] = useState<string | null>(null);
+
+  const [notification, setNotification] = useState<NotificationState>({
+    isOpen: false,
+    type: "success",
+    title: "",
+    message: ""
+  });
+
+  const showNotification = (type: NotificationType, title: string, message: string, details?: string) => {
+    setNotification({
+      isOpen: true,
+      type,
+      title,
+      message,
+      details
+    });
+  };
+
+  // Add Source Modal state
+  const [showAddSourceModal, setShowAddSourceModal] = useState(false);
+  const [sourceModalTab, setSourceModalTab] = useState<"file" | "text" | "url">("file");
+  const [sourceFile, setSourceFile] = useState<File | null>(null);
+  const [sourceTitle, setSourceTitle] = useState("");
+  const [sourceContent, setSourceContent] = useState("");
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [isUploadingSource, setIsUploadingSource] = useState(false);
+  const [sourceUploadError, setSourceUploadError] = useState("");
 
   // Chat states
   const [messages, setMessages] = useState<Message[]>([
@@ -118,9 +161,11 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
     async function loadData() {
       try {
         const data = await getNotebookData(notebookId);
+        const uniqueSources = Array.from(new Map((data.sources || []).map((s: Source) => [s.id, s])).values());
+        const uniqueNotes = Array.from(new Map((data.notes || []).map((n: Note) => [n.id, n])).values());
         setNotebook(data.notebook);
-        setSources(data.sources);
-        setNotes(data.notes);
+        setSources(uniqueSources);
+        setNotes(uniqueNotes);
         if (data.sources.length > 0) {
           // Lazy load the first source content
           try {
@@ -140,11 +185,9 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
 
   const handleSelectSource = async (src: Source) => {
     setIsEditingNote(false);
+    setSelectedNote(null);
+    setActiveTab("sources");
     activeSourceIdRef.current = src.id;
-    if (src.content) {
-      setSelectedSource(src);
-      return;
-    }
     setSelectedSource(src); // set temporarily
     try {
       const detail = await getSourceDetail(src.id);
@@ -153,13 +196,31 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
       }
       // Cache details in source list state
       setSources(prev => prev.map(s => s.id === src.id ? { ...s, content: detail.content } : s));
+
+      // If content is empty (processing in background), retry after 1.5s
+      if (!detail.content) {
+        setTimeout(async () => {
+          if (activeSourceIdRef.current === src.id) {
+            try {
+              const refreshed = await getSourceDetail(src.id);
+              if (activeSourceIdRef.current === src.id && refreshed.content) {
+                setSelectedSource(refreshed);
+                setSources(prev => prev.map(s => s.id === src.id ? { ...s, content: refreshed.content } : s));
+              }
+            } catch (e) {
+              // ignore retry error
+            }
+          }
+        }, 1500);
+      }
     } catch (err) {
       console.error("Failed to load source detail", err);
     }
   };
 
   const handleSelectNote = async (note: Note) => {
-    setIsEditingNote(true);
+    setIsEditingNote(false);
+    setSelectedSource(null);
     setActiveTab("notes");
     activeNoteIdRef.current = note.id;
     if (note.content) {
@@ -185,10 +246,26 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
     }
   };
 
+  const handleTabSwitch = (tab: "sources" | "notes") => {
+    setActiveTab(tab);
+    if (tab === "sources") {
+      setSelectedNote(null);
+      if (!selectedSource && sources.length > 0) {
+        handleSelectSource(sources[0]);
+      }
+    } else {
+      setSelectedSource(null);
+      if (!selectedNote && notes.length > 0) {
+        handleSelectNote(notes[0]);
+      }
+    }
+  };
+
   const handleCreateNote = async () => {
     try {
       const newNote = await createNote(notebookId, "Ghi chú mới", "Nội dung ghi chú của bạn...");
-      setNotes(prev => [newNote, ...prev]);
+      setNotes(prev => [newNote, ...prev.filter(n => n.id !== newNote.id)]);
+      setSelectedSource(null);
       setSelectedNote(newNote);
       setNoteFormTitle(newNote.title);
       setNoteFormContent(newNote.content);
@@ -197,6 +274,62 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
     } catch (err) {
       console.error("Lỗi khi tạo ghi chú:", err);
       alert("Không thể tạo ghi chú. Vui lòng thử lại!");
+    }
+  };
+
+  const handleUploadSource = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSourceUploadError("");
+
+    if (sourceModalTab === "file") {
+      if (!sourceFile) {
+        setSourceUploadError("Vui lòng chọn một tệp tin.");
+        return;
+      }
+      setIsUploadingSource(true);
+      try {
+        const newSrc = await uploadSourceFile(notebookId, sourceFile, sourceTitle.trim() || undefined);
+        setSources(prev => [newSrc, ...prev]);
+        handleSelectSource(newSrc);
+        setShowAddSourceModal(false);
+        setSourceFile(null);
+        setSourceTitle("");
+      } catch (err: any) {
+        console.error("Lỗi khi tải tệp tin:", err);
+        setSourceUploadError(err.message || "Tải tệp tin thất bại. Vui lòng thử lại!");
+      } finally {
+        setIsUploadingSource(false);
+      }
+    } else {
+      const title = sourceTitle.trim() || (sourceModalTab === "url" ? sourceUrl.trim() : "Tài liệu văn bản");
+      if (sourceModalTab === "url" && !sourceUrl.trim()) {
+        setSourceUploadError("Vui lòng nhập đường dẫn URL.");
+        return;
+      }
+      if (sourceModalTab === "text" && !sourceContent.trim()) {
+        setSourceUploadError("Vui lòng nhập nội dung văn bản.");
+        return;
+      }
+      setIsUploadingSource(true);
+      try {
+        const newSrc = await createSourceText(
+          notebookId,
+          title,
+          sourceContent.trim(),
+          sourceModalTab === "url" ? sourceUrl.trim() : undefined
+        );
+        setSources(prev => [newSrc, ...prev]);
+        handleSelectSource(newSrc);
+        setShowAddSourceModal(false);
+        setSourceTitle("");
+        setSourceContent("");
+        setSourceUrl("");
+      } catch (err: any) {
+        console.error("Lỗi khi thêm nguồn:", err);
+        setSourceUploadError(err.message || "Thêm nguồn thất bại. Vui lòng thử lại!");
+      } finally {
+        setIsUploadingSource(false);
+      }
     }
   };
 
@@ -251,7 +384,12 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
           {
             sender: "ai",
             text: result.text,
-            citations: result.citations,
+            citations: Array.from(
+              new Set([
+                ...result.citations,
+                ...formatAssistantAnswer(result.text).citations,
+              ]),
+            ),
           },
         ]);
       }
@@ -274,6 +412,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
   };
 
   const handleCitationClick = (citationId: string) => {
+    if (!citationId || typeof citationId !== "string") return;
     if (citationId.startsWith("source:")) {
       const src = sources.find(s => s.id === citationId);
       if (src) {
@@ -288,6 +427,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
   };
 
   const getCitationTitle = (citationId: string) => {
+    if (!citationId || typeof citationId !== "string") return "";
     if (citationId.startsWith("source:")) {
       const src = sources.find(s => s.id === citationId);
       return src ? src.title : citationId;
@@ -300,7 +440,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
 
   const handleCreateContextPack = async () => {
     if (selectedSourceIds.length === 0 && selectedNoteIds.length === 0) {
-      alert("Vui lòng chọn ít nhất một tài liệu nguồn hoặc ghi chú!");
+      showNotification("error", "Chưa chọn chứng cứ", "Vui lòng chọn ít nhất một tài liệu nguồn hoặc ghi chú ở cột trái!");
       return;
     }
     
@@ -309,12 +449,13 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
     
     try {
       const pack = await createContextPack(defaultName, selectedSourceIds, selectedNoteIds);
-      setCreatedContextPackId(pack.id || pack.context_pack_id);
+      const packId = pack.id || pack.context_pack_id;
+      setCreatedContextPackId(packId);
       setContextPackName(defaultName);
-      alert(`Đã tạo Context Pack thật thành công! ID: ${pack.id || pack.context_pack_id}`);
+      showNotification("success", "Tạo Context Pack thành công!", `Đã đóng gói thành công ${selectedSourceIds.length + selectedNoteIds.length} mục chứng cứ.`, `ID: ${packId}`);
     } catch (err) {
       console.error("Lỗi khi tạo Context Pack:", err);
-      alert(`Không thể tạo Context Pack: ${err instanceof Error ? err.message : String(err)}`);
+      showNotification("error", "Tạo Context Pack thất bại", err instanceof Error ? err.message : String(err));
     } finally {
       setIsCreatingPack(false);
     }
@@ -322,7 +463,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
 
   const handleRunRecipe = async () => {
     if (!createdContextPackId) {
-      alert("Vui lòng tạo Context Pack trước!");
+      showNotification("error", "Chưa có Context Pack", "Vui lòng thực hiện bước 1 (Đóng gói Context Pack) trước khi thực thi Recipe!");
       return;
     }
     
@@ -347,6 +488,40 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
         setActiveRun(recipeRun);
       }
 
+      // Check if recipe result note is already present immediately
+      const initialNoteId = recipeRun.result;
+      if (initialNoteId || recipeRun.status === "completed") {
+        if (initialNoteId) {
+          const noteData = await getNote(initialNoteId);
+          if (isMountedRef.current) {
+            const newNote: Note = {
+              id: noteData.id,
+              title: noteData.title || "Note Insight",
+              content: noteData.content || "",
+              createdAt: new Date().toISOString()
+            };
+            setNotes(prev => [newNote, ...prev.filter(n => n.id !== newNote.id)]);
+            setSelectedNote(newNote);
+            setNoteFormTitle(newNote.title);
+            setNoteFormContent(newNote.content);
+            setIsEditingNote(true);
+            setActiveTab("notes");
+
+            setRecipeResultNote(newNote);
+            setActiveRun({ ...recipeRun, status: "completed", result: initialNoteId });
+            setRunProgress(100);
+
+            showNotification("success", "Thực thi Recipe AI thành công!", `Đã tổng hợp thành công ghi chú mới: "${newNote.title}"`);
+            const updatedData = await getNotebookData(notebookId);
+            setNotebook(updatedData.notebook);
+            if (updatedData.notes) {
+              setNotes(Array.from(new Map(updatedData.notes.map((n: Note) => [n.id, n])).values()));
+            }
+            return;
+          }
+        }
+      }
+
       const runId = recipeRun.id;
       let isDone = false;
       let attempts = 0;
@@ -362,7 +537,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
           const runStatus = await getRecipeRun(runId);
           if (!isMountedRef.current) break;
           
-          if (runStatus.status === "completed") {
+          if (runStatus.status === "completed" || !!runStatus.result) {
             isDone = true;
             setRunProgress(90);
             
@@ -377,8 +552,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                   createdAt: new Date().toISOString()
                 };
                 
-                // Add to list and select it
-                setNotes(prev => [newNote, ...prev]);
+                setNotes(prev => [newNote, ...prev.filter(n => n.id !== newNote.id)]);
                 setSelectedNote(newNote);
                 setNoteFormTitle(newNote.title);
                 setNoteFormContent(newNote.content);
@@ -386,12 +560,16 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                 setActiveTab("notes");
 
                 setRecipeResultNote(newNote);
-                setActiveRun(prev => prev ? { ...prev, status: "completed", result: noteId } : null);
+                setActiveRun({ ...runStatus, status: "completed", result: noteId });
                 setRunProgress(100);
+
+                showNotification("success", "Thực thi Recipe AI thành công!", `Đã tổng hợp thành công ghi chú mới: "${newNote.title}"`);
                 
-                // Reload notebook metadata for counts
                 const updatedData = await getNotebookData(notebookId);
                 setNotebook(updatedData.notebook);
+                if (updatedData.notes) {
+                  setNotes(Array.from(new Map(updatedData.notes.map((n: Note) => [n.id, n])).values()));
+                }
               }
             } else {
               throw new Error("Không tìm thấy output_note_id từ recipe run");
@@ -402,7 +580,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
           }
         } catch (pollErr) {
           console.error("Lỗi khi polling trạng thái recipe run:", pollErr);
-          if (attempts >= maxAttempts) {
+          if (pollErr instanceof RecipeApiError || attempts >= maxAttempts) {
             throw pollErr;
           }
         }
@@ -417,7 +595,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
     } catch (err) {
       console.error("Lỗi khi chạy Recipe AI:", err);
       if (isMountedRef.current) {
-        alert(`Chạy Recipe AI thất bại: ${err instanceof Error ? err.message : String(err)}`);
+        showNotification("error", "Chạy Recipe AI thất bại", err instanceof Error ? err.message : String(err));
         setActiveRun(null);
         setRunProgress(0);
       }
@@ -431,13 +609,19 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
     try {
       const res = await triggerExport(notebookId, exportFormat);
       if (res.status === "completed") {
-        setExportResult(res.exportPath || "Đã xuất bản thành công!");
+        const path = res.exportPath || "Đã xuất bản thành công!";
+        setExportResult(path);
+        showNotification("success", "Xuất bản tài liệu thành công!", `File xuất bản dạng ${exportFormat.toUpperCase()} đã được tạo xong.`, `Đường dẫn: ${path}`);
       } else {
-        setExportError(res.detail || "Xuất bản thất bại.");
+        const errorMsg = res.detail || "Xuất bản thất bại.";
+        setExportError(errorMsg);
+        showNotification("error", "Xuất bản thất bại", errorMsg);
       }
     } catch (err) {
       console.error("Lỗi khi xuất bản:", err);
-      setExportError(err instanceof Error ? err.message : String(err));
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      setExportError(errorMsg);
+      showNotification("error", "Xuất bản thất bại", errorMsg);
     } finally {
       setIsExporting(false);
     }
@@ -453,7 +637,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
           <button
             type="button"
             aria-pressed={activeTab === "sources"}
-            onClick={() => setActiveTab("sources")}
+            onClick={() => handleTabSwitch("sources")}
             className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-all ${
               activeTab === "sources"
                 ? "bg-white text-ink shadow-sm border border-line"
@@ -465,7 +649,7 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
           <button
             type="button"
             aria-pressed={activeTab === "notes"}
-            onClick={() => setActiveTab("notes")}
+            onClick={() => handleTabSwitch("notes")}
             className={`flex-1 py-1.5 text-xs font-semibold rounded-md transition-all ${
               activeTab === "notes"
                 ? "bg-white text-ink shadow-sm border border-line"
@@ -479,38 +663,66 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
         {/* Content list */}
         <div className="flex-1 overflow-y-auto divide-y divide-line/60">
           {activeTab === "sources" ? (
-            sources.map(src => {
-              const isSelected = selectedSourceIds.includes(src.id);
-              return (
-                <div
-                  key={src.id}
-                  onClick={() => handleSelectSource(src)}
-                  className={`w-full p-3 text-left flex items-start gap-2.5 hover:bg-gray-100/60 transition-colors cursor-pointer ${
-                    selectedSource?.id === src.id && !isEditingNote ? "bg-accent-soft/30 border-l-3 border-accent" : ""
-                  }`}
+            <div className="flex flex-col h-full">
+              <div className="p-2 border-b border-line bg-white">
+                <button
+                  onClick={() => setShowAddSourceModal(true)}
+                  className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-accent hover:bg-accent/90 text-white rounded-md text-xs font-medium transition-all shadow-sm"
                 >
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => {
-                      if (e.target.checked) {
-                        setSelectedSourceIds(prev => [...prev, src.id]);
-                        setRightPanelTab("studio");
-                      } else {
-                        setSelectedSourceIds(prev => prev.filter(id => id !== src.id));
-                      }
-                    }}
-                    className="mt-1 shrink-0 rounded border-gray-300 text-accent focus:ring-accent"
-                  />
-                  <FileText className="h-4.5 w-4.5 text-accent shrink-0 mt-0.5" />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-ink truncate">{src.title}</div>
-                    <div className="text-[10px] text-muted mt-0.5 truncate">{src.url || "Tài liệu tải lên"}</div>
+                  <Plus className="h-3.5 w-3.5" /> Thêm nguồn mới
+                </button>
+              </div>
+              <div className="flex-1 overflow-y-auto divide-y divide-line/60">
+                {sources.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-muted flex flex-col items-center gap-2.5">
+                    <FileUp className="h-8 w-8 text-muted/40" />
+                    <div className="font-bold text-ink">Chưa có tài liệu nguồn</div>
+                    <p className="text-[11px] leading-relaxed">
+                      Tải lên tài liệu (PDF, TXT, MD, DOCX) hoặc dán đường dẫn web để AI phân tích.
+                    </p>
+                    <button
+                      onClick={() => setShowAddSourceModal(true)}
+                      className="mt-1 inline-flex items-center gap-1.5 px-3 py-1.5 bg-accent-soft text-accent rounded-md font-semibold hover:bg-accent-soft/80 transition-colors"
+                    >
+                      <Upload className="h-3.5 w-3.5" /> Thêm nguồn ngay
+                    </button>
                   </div>
-                </div>
-              );
-            })
+                ) : (
+                  Array.from(new Map(sources.map(s => [s.id, s])).values()).map((src, index) => {
+                    const isSelected = selectedSourceIds.includes(src.id);
+                    return (
+                      <div
+                        key={src.id || `src-${index}`}
+                        onClick={() => handleSelectSource(src)}
+                        className={`w-full p-3 text-left flex items-start gap-2.5 hover:bg-gray-100/60 transition-colors cursor-pointer ${
+                          selectedSource?.id === src.id ? "bg-accent-soft/30 border-l-3 border-accent" : ""
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedSourceIds(prev => [...prev, src.id]);
+                              setRightPanelTab("studio");
+                            } else {
+                              setSelectedSourceIds(prev => prev.filter(id => id !== src.id));
+                            }
+                          }}
+                          className="mt-1 shrink-0 rounded border-gray-300 text-accent focus:ring-accent"
+                        />
+                        <FileText className="h-4.5 w-4.5 text-accent shrink-0 mt-0.5" />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-ink truncate">{src.title}</div>
+                          <div className="text-[10px] text-muted mt-0.5 truncate">{src.url || "Tài liệu tải lên"}</div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
           ) : (
             <div className="flex flex-col h-full">
               <div className="p-2 border-b border-line bg-white">
@@ -522,13 +734,13 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                 </button>
               </div>
               <div className="flex-1 overflow-y-auto divide-y divide-line/60">
-                {notes.map(note => {
+                {Array.from(new Map(notes.map(n => [n.id, n])).values()).map((note, index) => {
                   const isSelected = selectedNoteIds.includes(note.id);
                   return (
                     <div
-                      key={note.id}
+                      key={note.id || `note-${index}`}
                       className={`w-full p-3 hover:bg-gray-100/60 transition-colors flex items-start justify-between gap-2 cursor-pointer ${
-                        selectedNote?.id === note.id && isEditingNote ? "bg-accent-soft/30 border-l-3 border-accent" : ""
+                        selectedNote?.id === note.id ? "bg-accent-soft/30 border-l-3 border-accent" : ""
                       }`}
                       onClick={() => handleSelectNote(note)}
                     >
@@ -572,42 +784,62 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
       </div>
 
       {/* Column 2: Document / Note Editor Panel (5 cols) */}
-      <div className="lg:col-span-5 border-r border-line flex flex-col h-full bg-white">
-        {isEditingNote && selectedNote ? (
-          // Note Editor Mode
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b border-line bg-gray-50 flex items-center justify-between">
+      <div className="lg:col-span-5 border-r border-line flex flex-col h-full min-h-0 bg-white">
+        {selectedNote ? (
+          // Note Mode: Default to Preview, allows toggling to Edit
+          <div className="flex flex-col h-full min-h-0">
+            <div className="p-4 border-b border-line bg-gray-50 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
-                <Edit3 className="h-4.5 w-4.5 text-accent" />
-                <span className="font-semibold text-sm">Soạn thảo ghi chú</span>
+                <FileText className="h-4.5 w-4.5 text-accent" />
+                <span className="font-semibold text-sm truncate max-w-[200px]">{noteFormTitle || "Ghi chú"}</span>
               </div>
-              <button
-                onClick={handleSaveNote}
-                className="px-3 py-1 bg-accent text-white font-medium rounded text-xs hover:bg-accent/90 transition-colors"
-              >
-                Lưu lại
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingNote(!isEditingNote)}
+                  className="px-2.5 py-1 text-xs font-semibold border border-line rounded bg-white hover:bg-gray-100 transition-colors flex items-center gap-1 text-ink shadow-2xs"
+                >
+                  {isEditingNote ? <Eye className="w-3.5 h-3.5 text-accent" /> : <Edit3 className="w-3.5 h-3.5 text-accent" />}
+                  <span>{isEditingNote ? "Xem bản đẹp" : "Soạn thảo"}</span>
+                </button>
+                <button
+                  onClick={handleSaveNote}
+                  className="px-3.5 py-1 bg-accent text-white font-semibold rounded text-xs hover:bg-accent/90 transition-colors shadow-2xs"
+                >
+                  Lưu lại
+                </button>
+              </div>
             </div>
-            <div className="flex-1 p-5 flex flex-col gap-4">
-              <input
-                type="text"
-                value={noteFormTitle}
-                onChange={(e) => setNoteFormTitle(e.target.value)}
-                placeholder="Tiêu đề ghi chú..."
-                className="w-full text-base font-bold border-none outline-none focus:ring-0 placeholder-gray-400"
-              />
-              <textarea
-                value={noteFormContent}
-                onChange={(e) => setNoteFormContent(e.target.value)}
-                placeholder="Nội dung ghi chú..."
-                className="w-full flex-1 text-sm border-none outline-none resize-none focus:ring-0 placeholder-gray-400"
-              />
+
+            <div className="flex-1 p-6 flex flex-col gap-4 min-h-0 overflow-y-auto">
+              {isEditingNote ? (
+                <>
+                  <input
+                    type="text"
+                    value={noteFormTitle}
+                    onChange={(e) => setNoteFormTitle(e.target.value)}
+                    placeholder="Tiêu đề ghi chú..."
+                    className="w-full text-base font-bold border-none outline-none focus:ring-0 placeholder-gray-400 shrink-0"
+                  />
+                  <textarea
+                    value={noteFormContent}
+                    onChange={(e) => setNoteFormContent(e.target.value)}
+                    placeholder="Nội dung ghi chú..."
+                    className="w-full flex-1 font-serif text-[14.5px] leading-relaxed text-ink/95 border-none outline-none resize-none focus:ring-0 placeholder-gray-400 min-h-0 bg-transparent"
+                  />
+                </>
+              ) : (
+                <div className="space-y-4">
+                  <h2 className="text-lg font-extrabold text-ink tracking-tight border-b border-line/60 pb-2">{noteFormTitle}</h2>
+                  <AssistantAnswer text={noteFormContent} />
+                </div>
+              )}
             </div>
           </div>
         ) : selectedSource ? (
           // Source Viewer Mode
-          <div className="flex flex-col h-full">
-            <div className="p-4 border-b border-line bg-gray-50 flex items-center justify-between">
+          <div className="flex flex-col h-full min-h-0">
+            <div className="p-4 border-b border-line bg-gray-50 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <BookOpen className="h-4.5 w-4.5 text-accent" />
                 <span className="font-semibold text-sm truncate max-w-[200px]">{selectedSource.title}</span>
@@ -623,10 +855,17 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                 </a>
               )}
             </div>
-            <div className="flex-1 p-6 overflow-y-auto prose prose-sm max-w-none">
-              <p className="text-sm leading-relaxed text-ink whitespace-pre-wrap">
-                {selectedSource.content || "Đang tải nội dung..."}
-              </p>
+            <div className="flex-1 p-6 overflow-y-auto min-h-0 prose prose-sm max-w-none">
+              {selectedSource.content ? (
+                <p className="text-sm leading-relaxed text-ink whitespace-pre-wrap">
+                  {selectedSource.content}
+                </p>
+              ) : (
+                <div className="text-sm text-muted py-8 italic flex flex-col items-center justify-center gap-2 text-center">
+                  <div className="animate-pulse font-medium text-accent">Đang xử lý trích xuất nội dung tài liệu...</div>
+                  <div className="text-xs text-muted/70">Vui lòng chờ trong giây lát hoặc nhấp lại vào tài liệu để tải lại.</div>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -637,9 +876,9 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
       </div>
 
       {/* Column 3: Chat Box & Studio & Export (4 cols) */}
-      <div className="lg:col-span-4 flex flex-col h-full bg-gray-50/30">
+      <div className="lg:col-span-4 flex flex-col h-full min-h-0 bg-gray-50/30">
         {/* Toggle Panel Tabs */}
-        <div className="flex border-b border-line bg-gray-50/50">
+        <div className="flex border-b border-line bg-gray-50/50 shrink-0">
           <button
             onClick={() => setRightPanelTab("copilot")}
             className={`flex-1 py-2.5 text-xs font-semibold border-b-2 transition-all flex items-center justify-center gap-1.5 ${
@@ -663,16 +902,16 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
         </div>
 
         {rightPanelTab === "copilot" ? (
-          <>
+          <div className="flex flex-col flex-1 min-h-0">
             {/* Header */}
-            <div className="p-3 border-b border-line bg-gray-50 flex items-center justify-between">
+            <div className="p-3 border-b border-line bg-gray-50 flex items-center justify-between shrink-0">
               <span className="text-[10px] flex items-center gap-1 text-accent font-semibold px-2 py-0.5 bg-accent-soft rounded-full">
                 <ShieldCheck className="h-3.5 w-3.5" /> Local model
               </span>
             </div>
 
             {/* Message list */}
-            <div className="flex-1 p-4 overflow-y-auto space-y-4">
+            <div className="flex-1 p-4 overflow-y-auto space-y-4 min-h-0">
               {messages.map((msg, i) => (
                 <div
                   key={i}
@@ -687,13 +926,13 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                         : "bg-white text-ink border border-line rounded-bl-none shadow-sm"
                     }`}
                   >
-                    {msg.text}
+                    {msg.sender === "ai" ? <AssistantAnswer text={msg.text} /> : msg.text}
                   </div>
 
                   {/* Citations block */}
                   {msg.citations && msg.citations.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-1">
-                      {msg.citations.map(cit => (
+                      {msg.citations.filter(Boolean).map(cit => (
                         <div
                           key={cit}
                           onClick={() => handleCitationClick(cit)}
@@ -718,24 +957,24 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
             </div>
 
             {/* Question Input form */}
-            <form onSubmit={handleSendMessage} className="p-3 border-t border-line bg-white flex gap-2">
+            <form onSubmit={handleSendMessage} className="p-3 border-t border-line bg-white flex gap-2 shrink-0">
               <input
                 type="text"
                 placeholder="Hỏi về các tài liệu nguồn..."
                 value={inputMessage}
                 onChange={(e) => setInputMessage(e.target.value)}
                 disabled={isTyping}
-                className="flex-1 px-3 py-2 border border-line rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-gray-100 disabled:cursor-not-allowed"
+                className="flex-1 px-3 py-2 border border-line rounded-md text-xs focus:outline-none focus:ring-1 focus:ring-accent disabled:bg-gray-100 disabled:cursor-not-allowed text-ink bg-white"
               />
               <button
                 type="submit"
-                disabled={isTyping}
-                className="p-2 bg-accent hover:bg-accent/90 text-white rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={isTyping || !inputMessage.trim()}
+                className="p-2 bg-accent hover:bg-accent/90 text-white rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
               >
                 <Send className="h-3.5 w-3.5" />
               </button>
             </form>
-          </>
+          </div>
         ) : (
           /* Studio & Export View */
           <div className="flex-1 overflow-y-auto p-4 space-y-5">
@@ -886,8 +1125,9 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                     onChange={(e) => setExportFormat(e.target.value as any)}
                     className="flex-1 px-2.5 py-1.5 border border-line rounded text-xs focus:outline-none focus:ring-1 focus:ring-accent bg-white"
                   >
-                    <option value="markdown">Markdown</option>
-                    <option value="json">JSON</option>
+                    <option value="markdown">Markdown (.md)</option>
+                    <option value="docx">Word (.docx)</option>
+                    <option value="json">JSON (.json)</option>
                     <option value="obsidian">Obsidian (.zip)</option>
                   </select>
                   <button
@@ -904,9 +1144,27 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
                 </div>
 
                 {exportResult && (
-                  <div className="text-[10px] text-green-600 bg-green-50 border border-green-200/50 p-2 rounded whitespace-normal break-all">
-                    ✓ Xuất bản thành công!<br />
-                    <span className="font-mono text-muted">File: {exportResult}</span>
+                  <div className="text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200/70 p-3 rounded-lg space-y-2">
+                    <div className="font-bold flex items-center gap-1.5 text-xs text-emerald-900">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" /> Xuất bản thành công!
+                    </div>
+                    <div className="font-mono text-[9.5px] text-emerald-800/90 break-all bg-white/80 p-2 rounded border border-emerald-200/50">
+                      {exportResult}
+                    </div>
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        onClick={() => setExportViewerPath(exportResult)}
+                        className="px-2.5 py-1 bg-accent text-white rounded text-[10px] font-semibold flex items-center gap-1 hover:bg-accent/90 transition-colors shadow-2xs"
+                      >
+                        <Eye className="w-3 h-3" /> Xem nội dung
+                      </button>
+                      <button
+                        onClick={() => setExportViewerPath(exportResult)}
+                        className="px-2.5 py-1 bg-white text-ink border border-line rounded text-[10px] font-semibold flex items-center gap-1 hover:bg-gray-50 transition-colors"
+                      >
+                        <Download className="w-3 h-3" /> Tải file về
+                      </button>
+                    </div>
                   </div>
                 )}
                 {exportError && (
@@ -920,7 +1178,173 @@ export function Workspace3Cols({ notebookId }: Workspace3ColsProps) {
         )}
       </div>
       
+      {/* Add Source Modal */}
+      {showAddSourceModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg bg-panel border border-line rounded-xl shadow-lg p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <h3 className="text-sm font-bold text-ink flex items-center gap-2">
+                <FileUp className="h-4 w-4 text-accent" />
+                Thêm tài liệu nguồn vào Notebook
+              </h3>
+              <button 
+                onClick={() => setShowAddSourceModal(false)}
+                className="text-muted hover:text-ink transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Modal Tabs */}
+            <div className="flex border-b border-line text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setSourceModalTab("file")}
+                className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+                  sourceModalTab === "file" ? "border-accent text-accent" : "border-transparent text-muted hover:text-ink"
+                }`}
+              >
+                <Upload className="h-3.5 w-3.5" /> Tải tệp tin
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceModalTab("text")}
+                className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+                  sourceModalTab === "text" ? "border-accent text-accent" : "border-transparent text-muted hover:text-ink"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" /> Dán Văn bản
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceModalTab("url")}
+                className={`flex-1 py-2 text-center border-b-2 transition-colors flex items-center justify-center gap-1.5 ${
+                  sourceModalTab === "url" ? "border-accent text-accent" : "border-transparent text-muted hover:text-ink"
+                }`}
+              >
+                <Globe className="h-3.5 w-3.5" /> Trang Web (URL)
+              </button>
+            </div>
+
+            <form onSubmit={handleUploadSource} className="space-y-4 text-xs">
+              {sourceUploadError && (
+                <div className="p-2.5 bg-danger-soft/20 border border-danger/20 rounded-md text-danger text-xs">
+                  {sourceUploadError}
+                </div>
+              )}
+
+              {sourceModalTab === "file" && (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-ink">Chọn tệp tin *</label>
+                    <input
+                      type="file"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setSourceFile(file);
+                        if (file && !sourceTitle) {
+                          setSourceTitle(file.name);
+                        }
+                      }}
+                      className="w-full p-2 border border-line rounded-md bg-white text-xs text-ink file:mr-3 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-accent-soft file:text-accent hover:file:bg-accent-soft/80"
+                    />
+                    <p className="text-[10px] text-muted">Hỗ trợ PDF, TXT, Markdown (.md), DOCX, Audio, Hình ảnh...</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-ink">Tiêu đề tài liệu (tùy chọn)</label>
+                    <input
+                      type="text"
+                      value={sourceTitle}
+                      onChange={(e) => setSourceTitle(e.target.value)}
+                      placeholder="Nhập tiêu đề hoặc để mặc định theo tên file..."
+                      className="w-full px-3 py-2 border border-line rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-accent"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {sourceModalTab === "text" && (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-ink">Tiêu đề tài liệu</label>
+                    <input
+                      type="text"
+                      value={sourceTitle}
+                      onChange={(e) => setSourceTitle(e.target.value)}
+                      placeholder="Ví dụ: Ghi chú nghiên cứu 1..."
+                      className="w-full px-3 py-2 border border-line rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-accent"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-ink">Nội dung văn bản *</label>
+                    <textarea
+                      value={sourceContent}
+                      onChange={(e) => setSourceContent(e.target.value)}
+                      placeholder="Dán nội dung tài liệu hoặc ghi chú của bạn vào đây..."
+                      rows={6}
+                      className="w-full px-3 py-2 border border-line rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-accent font-mono text-[11px]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {sourceModalTab === "url" && (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-ink">Địa chỉ Web URL *</label>
+                    <input
+                      type="url"
+                      value={sourceUrl}
+                      onChange={(e) => setSourceUrl(e.target.value)}
+                      placeholder="https://example.com/article"
+                      className="w-full px-3 py-2 border border-line rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-accent font-mono text-[11px]"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="font-semibold text-ink">Tiêu đề (tùy chọn)</label>
+                    <input
+                      type="text"
+                      value={sourceTitle}
+                      onChange={(e) => setSourceTitle(e.target.value)}
+                      placeholder="Nhập tiêu đề cho liên kết web..."
+                      className="w-full px-3 py-2 border border-line rounded-md bg-white focus:outline-none focus:ring-1 focus:ring-accent"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-line">
+                <button
+                  type="button"
+                  onClick={() => setShowAddSourceModal(false)}
+                  className="px-4 py-2 border border-line rounded-md text-muted hover:bg-gray-50 transition-colors font-medium"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUploadingSource}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-accent hover:bg-accent/90 text-white rounded-md font-medium shadow-sm transition-all disabled:opacity-50"
+                >
+                  {isUploadingSource && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>{isUploadingSource ? "Đang xử lý..." : "Thêm vào Sổ tay"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Notification Modal */}
+      <NotificationModal
+        notification={notification}
+        onClose={() => setNotification((prev) => ({ ...prev, isOpen: false }))}
+      />
+
+      {/* Export Viewer Modal */}
+      <ExportViewerModal
+        exportPath={exportViewerPath}
+        onClose={() => setExportViewerPath(null)}
+      />
     </div>
   );
 }
-

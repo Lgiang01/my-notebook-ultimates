@@ -58,14 +58,14 @@ async def test_podcast_privacy_gate_redaction(monkeypatch):
         async def get(cls, id):
             return cls()
             
-    monkeypatch.setattr("my_notebook.domain.notebook.Source", MockSource)
-    monkeypatch.setattr("my_notebook.domain.notebook.Note", MockNote)
+    monkeypatch.setattr("api.podcast_service.Source", MockSource)
+    monkeypatch.setattr("api.podcast_service.Note", MockNote)
     
     # 4. Mock AI model
     recorded_prompts = []
     
     class MockAIModel:
-        async def ainvoke(self, messages):
+        async def ainvoke(self, messages, **_kwargs):
             # Ghi lại prompt nhận được
             for msg in messages:
                 recorded_prompts.append(msg.content)
@@ -87,10 +87,10 @@ async def test_podcast_privacy_gate_redaction(monkeypatch):
                 ]
             }))
             
-    async def mock_get_default_model(model_type):
-        return MockAIModel()
-        
-    monkeypatch.setattr("my_notebook.ai.models.model_manager.get_default_model", mock_get_default_model)
+    monkeypatch.setattr(
+        "api.podcast_service.provision_langchain_model",
+        AsyncMock(side_effect=[MockAIModel(), MockAIModel()]),
+    )
     
     # 5. Thực thi task
     await generate_podcast_content_task("episode:1", "context_pack:1")
@@ -105,7 +105,8 @@ async def test_podcast_privacy_gate_redaction(monkeypatch):
         assert "mySuperSecretPassword123" not in prompt
         assert "another_secret_password" not in prompt
         
-        # Đảm bảo đã bị che thành các nhãn REDACTED hoặc REDACTED_CREDENTIAL
-        assert "[REDACTED_OPENAI_API_KEY]" in prompt or "[REDACTED_CREDENTIAL]" in prompt
-        assert "[REDACTED_CREDENTIAL]" in prompt
-        assert "[REDACTED_ANTHROPIC_API_KEY]" in prompt
+    # Nội dung prompt chính phải mang dấu redaction; HumanMessage điều khiển tĩnh
+    # không chứa dữ liệu nguồn nên không cần mang nhãn secret.
+    assert any("[REDACTED_OPENAI_API_KEY]" in prompt or "[REDACTED_CREDENTIAL]" in prompt for prompt in recorded_prompts)
+    assert any("[REDACTED_CREDENTIAL]" in prompt for prompt in recorded_prompts)
+    assert any("[REDACTED_ANTHROPIC_API_KEY]" in prompt for prompt in recorded_prompts)

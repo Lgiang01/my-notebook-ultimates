@@ -37,3 +37,5 @@ Create a dedicated file only after inspecting the corresponding code path.
 - `evidence-workspace.md`: Notebook workspace, context packs, recipe execution, trace metadata, and export flow.
 - `rag-retrieval-citation.md`: RAG retrieval, notebook chat/ask, vector search, context building, and citations.
 - `agentic-workflows.md`: LangGraph workflows, source processing, recipe coordination, ask graph, chat graph, and model provisioning.
+- `multi-agent-system.md`: Multi-agent system orchestration, LangChain abstraction, LangGraph state graph, researcher-critic-writer roles, and validation.
+- `open-notebook-parity-plan.md`: Code-grounded parity matrix between local routers and the upstream Open Notebook reference.

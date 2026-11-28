@@ -8,5 +8,5 @@ class ContextPack(ObjectModel):
     name: str
     selected_sources: List[str] = Field(default_factory=list)
     selected_notes: List[str] = Field(default_factory=list)
-    max_tokens: int = 12000
+    max_tokens: int = 64000
     provider_allowed_modes: List[str] = Field(default_factory=lambda: ["local", "private-lan"])

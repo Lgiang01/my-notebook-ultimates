@@ -8,20 +8,18 @@ from langchain_core.messages import HumanMessage
 
 from my_notebook.database.repository import ensure_record_id, repo_query
 from my_notebook.domain.notebook import Notebook, Source, Note, vector_search
-from my_notebook.exceptions import NotFoundError
+from my_notebook.exceptions import NotFoundError, InvalidInputError
 from my_notebook.graphs.chat import graph as chat_graph
 
 router = APIRouter()
 
-class NotebookResponse(BaseModel):
-    id: str
-    name: str
-    description: str
-    archived: bool
-    created: str
-    updated: str
-    source_count: int
-    note_count: int
+from api.models import (
+    NotebookCreate,
+    NotebookUpdate,
+    NotebookResponse,
+    NotebookDeletePreview,
+    NotebookDeleteResponse,
+)
 
 class SourceResponse(BaseModel):
     id: str
@@ -43,6 +41,7 @@ class SourceDetailResponse(BaseModel):
 class NoteResponse(BaseModel):
     id: str
     title: Optional[str] = None
+    content: Optional[str] = None
     note_type: Optional[str] = None
     created: str
     updated: str
@@ -188,6 +187,7 @@ async def get_notebook_notes(notebook_id: str):
             NoteResponse(
                 id=str(note.id),
                 title=note.title,
+                content=note.content or "",
                 note_type=note.note_type,
                 created=str(note.created) if note.created else "",
                 updated=str(note.updated) if note.updated else ""
@@ -541,6 +541,10 @@ async def ask_notebook(notebook_id: str, payload: AskNotebookRequest):
             "You are an AI assistant in a notebook environment. Answer the user's question based on the provided context (sources and notes).\n"
             "Format your response nicely. For each claim or piece of information you take from the context, "
             "cite it by outputting its ID inline in brackets, e.g. [source:xxx] or [note:yyy] at the end of the sentence.\n"
+            "For explanations longer than two sentences, use this Markdown hierarchy: `# Title`, a short introduction, "
+            "`## I. Nội dung từ tài liệu nguồn`, then `## II. Gợi ý bổ sung từ AI` only for general knowledge beyond context. "
+            "Use `###` subsections, `-` bullets or numbered steps, and `---` only between major sections. "
+            "Clearly label AI additions as not present in the source. Do not add a separate source list: the application renders citations as source chips.\n"
             "If the context does not contain the answer, you can use your general knowledge but make sure to state that it is not in the context, and do not use citations for general knowledge.\n"
             "Your answer must be in the same language as the user's query.\n\n"
             f"Here is the context:\n{context_text}\n"
@@ -550,7 +554,7 @@ async def ask_notebook(notebook_id: str, payload: AskNotebookRequest):
             system_prompt,
             model_id,
             "chat",
-            max_tokens=2048,
+            max_tokens=16384,
         )
         
         from langchain_core.messages import SystemMessage, HumanMessage
@@ -579,3 +583,222 @@ async def ask_notebook(notebook_id: str, payload: AskNotebookRequest):
         logger.error(f"Error in ask_notebook: {e}")
         logger.exception(e)
         raise HTTPException(status_code=500, detail="Error in ask_notebook")
+
+
+from fastapi import Query
+
+@router.post("", response_model=NotebookResponse)
+async def create_notebook(notebook: NotebookCreate):
+    """Create a new notebook."""
+    try:
+        new_notebook = Notebook(
+            name=notebook.name,
+            description=notebook.description,
+        )
+        await new_notebook.save()
+
+        return NotebookResponse(
+            id=new_notebook.id or "",
+            name=new_notebook.name,
+            description=new_notebook.description,
+            archived=new_notebook.archived or False,
+            created=str(new_notebook.created),
+            updated=str(new_notebook.updated),
+            source_count=0,
+            note_count=0,
+        )
+    except InvalidInputError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error creating notebook: {str(e)}")
+        raise HTTPException(
+            status_code=500, detail="The requested operation could not be completed."
+        )
+
+
+@router.get("/{notebook_id}/delete-preview", response_model=NotebookDeletePreview)
+async def get_notebook_delete_preview(notebook_id: str):
+    """Get a preview of what will be deleted when this notebook is deleted."""
+    try:
+        notebook = await Notebook.get(notebook_id)
+        if not notebook:
+            raise HTTPException(status_code=404, detail="Notebook not found")
+
+        preview = await notebook.get_delete_preview()
+
+        return NotebookDeletePreview(
+            notebook_id=str(notebook.id),
+            notebook_name=notebook.name,
+            note_count=preview["note_count"],
+            exclusive_source_count=preview["exclusive_source_count"],
+            shared_source_count=preview["shared_source_count"],
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error getting delete preview for notebook {notebook_id}: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="The requested operation could not be completed.",
+        )
+
+
+@router.put("/{notebook_id}", response_model=NotebookResponse)
+async def update_notebook(notebook_id: str, notebook_update: NotebookUpdate):
+    """Update a notebook."""
+    try:
+        notebook = await Notebook.get(notebook_id)
+        if not notebook:
+            raise HTTPException(status_code=404, detail="Notebook not found")
+
+        if notebook_update.name is not None:
+            notebook.name = notebook_update.name
+        if notebook_update.description is not None:
+            notebook.description = notebook_update.description
+        if notebook_update.archived is not None:
+            notebook.archived = notebook_update.archived
+
+        await notebook.save()
+
+        query = """
+            SELECT *,
+            count(<-reference.in) as source_count,
+            count(<-artifact.in) as note_count
+            FROM $notebook_id
+        """
+        result = await repo_query(query, {"notebook_id": ensure_record_id(notebook_id)})
+
+        if result:
+            nb = result[0]
+            return NotebookResponse(
+                id=str(nb.get("id", "")),
+                name=nb.get("name", ""),
+                description=nb.get("description", ""),
+                archived=nb.get("archived", False) or False,
+                created=str(nb.get("created", "")),
+                updated=str(nb.get("updated", "")),
+                source_count=nb.get("source_count", 0),
+                note_count=nb.get("note_count", 0),
+            )
+
+        return NotebookResponse(
+            id=notebook.id or "",
+            name=notebook.name,
+            description=notebook.description,
+            archived=notebook.archived or False,
+            created=str(notebook.created),
+            updated=str(notebook.updated),
+            source_count=0,
+            note_count=0,
+        )
+    except HTTPException:
+        raise
+    except InvalidInputError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error updating notebook {notebook_id}: {str(e)}")
+        raise HTTPException(
+            status_code=500, detail="The requested operation could not be completed."
+        )
+
+
+@router.post("/{notebook_id}/sources/{source_id}")
+async def add_source_to_notebook(notebook_id: str, source_id: str):
+    """Add an existing source to a notebook (create the reference)."""
+    try:
+        notebook = await Notebook.get(notebook_id)
+        if not notebook:
+            raise HTTPException(status_code=404, detail="Notebook not found")
+
+        source = await Source.get(source_id)
+        if not source:
+            raise HTTPException(status_code=404, detail="Source not found")
+
+        # Check if reference already exists (idempotency)
+        existing_ref = await repo_query(
+            "SELECT * FROM reference WHERE out = $notebook_id AND in = $source_id",
+            {
+                "notebook_id": ensure_record_id(notebook_id),
+                "source_id": ensure_record_id(source_id),
+            },
+        )
+
+        if not existing_ref:
+            await repo_query(
+                "RELATE $source_id->reference->$notebook_id",
+                {
+                    "notebook_id": ensure_record_id(notebook_id),
+                    "source_id": ensure_record_id(source_id),
+                },
+            )
+
+        return {"message": "Source linked to notebook successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Error linking source {source_id} to notebook {notebook_id}: {str(e)}"
+        )
+        raise HTTPException(
+            status_code=500, detail="The requested operation could not be completed."
+        )
+
+
+@router.delete("/{notebook_id}/sources/{source_id}")
+async def remove_source_from_notebook(notebook_id: str, source_id: str):
+    """Remove a source from a notebook (delete the reference)."""
+    try:
+        notebook = await Notebook.get(notebook_id)
+        if not notebook:
+            raise HTTPException(status_code=404, detail="Notebook not found")
+
+        # Delete the reference record linking source to notebook
+        await repo_query(
+            "DELETE reference WHERE out = $notebook_id AND in = $source_id",
+            {
+                "notebook_id": ensure_record_id(notebook_id),
+                "source_id": ensure_record_id(source_id),
+            },
+        )
+
+        return {"message": "Source removed from notebook successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(
+            f"Error removing source {source_id} from notebook {notebook_id}: {str(e)}"
+        )
+        raise HTTPException(
+            status_code=500, detail="The requested operation could not be completed."
+        )
+
+
+@router.delete("/{notebook_id}", response_model=NotebookDeleteResponse)
+async def delete_notebook(
+    notebook_id: str,
+    delete_exclusive_sources: bool = Query(
+        False,
+        description="Whether to delete sources that belong only to this notebook",
+    ),
+):
+    """Delete a notebook with cascade deletion."""
+    try:
+        notebook = await Notebook.get(notebook_id)
+        if not notebook:
+            raise HTTPException(status_code=404, detail="Notebook not found")
+
+        result = await notebook.delete(delete_exclusive_sources=delete_exclusive_sources)
+
+        return NotebookDeleteResponse(
+            message="Notebook deleted successfully",
+            deleted_notes=result["deleted_notes"],
+            deleted_sources=result["deleted_sources"],
+            unlinked_sources=result["unlinked_sources"],
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error deleting notebook {notebook_id}: {str(e)}")
+        raise HTTPException(
+            status_code=500, detail="The requested operation could not be completed."
+        )
